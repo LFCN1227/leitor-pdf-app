@@ -1,0 +1,19 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115"><meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icons/icon-192.png"><link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css"><title>Leitor PDF</title></head><body>
+<div id="app">
+<header><h1 id="title">Biblioteca</h1><button id="menuBtn" aria-label="Backup e opções">⋮</button></header>
+<main id="list"></main>
+<button id="fab" aria-label="Importar PDF">＋</button>
+<nav id="tabs"><button data-tab="lib">Biblioteca</button><button data-tab="hist">Histórico</button><button data-tab="marks">Marcadores</button></nav>
+</div>
+<section id="reader" hidden>
+<header><button id="back" aria-label="Voltar">←</button><span id="rTitle"></span><button id="bm" aria-label="Marcador">☆</button></header>
+<div id="stage"><canvas id="cv"></canvas></div>
+<footer><button id="prev" aria-label="Anterior">‹</button><input id="seek" type="range" min="1" value="1"><button id="next" aria-label="Próxima">›</button><button id="info"></button><button id="zo" aria-label="Diminuir">−</button><button id="zi" aria-label="Ampliar">+</button></footer>
+</section>
+<dialog id="menu"><button id="exp">⬇ Exportar backup</button><button id="res">⬆ Restaurar backup</button><small id="usage" style="display:block;padding:12px 6px"></small><button id="close" style="border:0;color:var(--mut)">Fechar</button></dialog>
+<input id="file" type="file" accept="application/pdf,.pdf" multiple hidden><input id="restore" type="file" accept="application/json,.json" hidden>
+<script type="module" src="app.js"></script></body></html>
