@@ -1,24 +1,28 @@
 # Leitor PDF (PWA)
 
-Biblioteca + leitor de PDFs para Android. 100% local: PDF.js incluído em `vendor/`, dados em IndexedDB, funciona offline. Sem servidor, sem API, sem conta.
+Biblioteca pessoal e leitor de PDFs com salvamento automático do progresso de leitura.
 
-## Publicar no GitHub Pages
-1. Extraia o zip. Em github.com → **New repository** → nome (ex.: `leitor-pdf`) → **Public** → Create.
-2. Na página do repositório: **uploading an existing file** → arraste **o conteúdo da pasta extraída** (`index.html`, `app.js`, `sw.js`, `vendor/`, `icons/`…, não o zip) → **Commit changes**.
-3. **Settings → Pages** → Source: *Deploy from a branch* → Branch `main`, pasta `/ (root)` → **Save**.
-4. Em ~1 minuto o app estará em `https://SEU-USUARIO.github.io/leitor-pdf/`.
+**Acessar aplicativo:** https://lfcn1227.github.io/leitor-pdf-app/
 
-## Instalar no celular
-Chrome → ⋮ → **Instalar app** / **Adicionar à tela inicial**. Abra uma vez com internet; depois funciona offline.
+## Instalação
 
-## Uso
-- **＋** importa PDFs (vários de uma vez). Última página salva automaticamente; ao tocar no livro, abre onde parou.
-- Leitor: deslizar ou tocar nas bordas troca de página; barra para navegar; **+/−** zoom; **☆** marcador; toque em "n/total" para ir a uma página.
-- **⋮ → Exportar backup**: "OK" = completo (com PDFs), "Cancelar" = só progresso/marcadores. **Restaurar backup** importa o arquivo `.json`. Faça backup de vez em quando: limpar os dados do navegador/app apaga a biblioteca.
-- ⋯ no card: renomear ou excluir (digite `EXCLUIR`).
+- Android: abra no Chrome e selecione Instalar app ou Adicionar à tela inicial.
+- Computador: acesse pelo navegador. Se disponível, instale como aplicativo.
 
-## Atualizar uma versão publicada
-Altere `const V='leitor-pdf-v2'` em `sw.js` (v2, v3…) a cada mudança de arquivos, senão o cache antigo continua sendo servido.
+## Funcionalidades
 
-## Limites
-PDFs com senha não são suportados. Backup completo é um JSON único em memória: bibliotecas acima de ~500 MB devem usar o backup leve.
+- Biblioteca pessoal de PDFs.
+- Salvamento automático da última página lida.
+- Histórico de leitura.
+- Marcadores.
+- Zoom e navegação entre páginas.
+- Exportação e restauração de backups.
+- Suporte offline (PWA).
+
+## Manutenção
+
+A cada atualização dos arquivos, incremente a versão do cache no `sw.js` para evitar que versões antigas continuem sendo utilizadas.
+
+## Limitações
+
+PDFs protegidos por senha não são suportados. O armazenamento local depende do espaço disponível no navegador.
