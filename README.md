@@ -1,28 +1,28 @@
 # Leitor PDF (PWA)
 
-Biblioteca pessoal e leitor de PDFs com salvamento automático do progresso de leitura.
+Biblioteca + leitor de PDFs para Android. 100% local: PDF.js incluído em `vendor/`, dados em IndexedDB, funciona offline. Sem servidor, sem API, sem conta.
 
-**Acessar aplicativo:** https://lfcn1227.github.io/leitor-pdf-app/
+## Publicar no GitHub Pages
+1. Extraia o zip. Em github.com → **New repository** → nome (ex.: `leitor-pdf`) → **Public** → Create.
+2. Na página do repositório: **uploading an existing file** → arraste **o conteúdo da pasta extraída** (`index.html`, `app.js`, `sw.js`, `vendor/`, `icons/`…, não o zip) → **Commit changes**.
+3. **Settings → Pages** → Source: *Deploy from a branch* → Branch `main`, pasta `/ (root)` → **Save**.
+4. Em ~1 minuto o app estará em `https://SEU-USUARIO.github.io/leitor-pdf/`.
 
-## Instalação
+## Instalar no celular
+Chrome → ⋮ → **Instalar app** / **Adicionar à tela inicial**. Abra uma vez com internet; depois funciona offline.
 
-- Android: abra no Chrome e selecione Instalar app ou Adicionar à tela inicial.
-- Computador: acesse pelo navegador. Se disponível, instale como aplicativo.
+## Uso
+- **＋** importa PDFs (vários de uma vez). Última página salva automaticamente; ao tocar no livro, abre onde parou.
+- Leitor: deslizar ou tocar nas bordas troca de página; barra para navegar; **+/−** zoom; **☆** marcador; toque em "n/total" para ir a uma página.
+- **⋮ → Exportar backup**: "OK" = completo (com PDFs), "Cancelar" = só progresso/marcadores. **Restaurar backup** importa o arquivo `.json`. Faça backup de vez em quando: limpar os dados do navegador/app apaga a biblioteca.
+- ⋯ no card: renomear ou excluir (digite `EXCLUIR`).
 
-## Funcionalidades
+## Atualizar uma versão publicada
+Altere `const V=PREFIX+'v4'` em `sw.js` (v2, v3…) a cada mudança de arquivos, senão o cache antigo continua sendo servido.
 
-- Biblioteca pessoal de PDFs.
-- Salvamento automático da última página lida.
-- Histórico de leitura.
-- Marcadores.
-- Zoom e navegação entre páginas.
-- Exportação e restauração de backups.
-- Suporte offline (PWA).
 
-## Manutenção
+## Atualizar uma versão já instalada
+Depois de enviar os arquivos ao GitHub, aguarde ~1 min, abra o app com internet e **feche e abra de novo uma vez** (a nova versão assume na segunda abertura). Seus livros, progresso e marcadores são preservados; o banco local é migrado automaticamente (sem apagar nada).
 
-A cada atualização dos arquivos, incremente a versão do cache no `sw.js` para evitar que versões antigas continuem sendo utilizadas.
-
-## Limitações
-
-PDFs protegidos por senha não são suportados. O armazenamento local depende do espaço disponível no navegador.
+## Limites
+PDFs com senha não são suportados. Backup completo é um JSON único em memória: bibliotecas acima de ~500 MB devem usar o backup leve.

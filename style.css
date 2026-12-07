@@ -29,3 +29,20 @@ small{color:var(--mut)}.more{position:absolute;top:6px;right:6px;width:36px;heig
 dialog{border:0;border-radius:18px;background:var(--card);color:var(--fg);width:min(92vw,360px);padding:14px}dialog::backdrop{background:#0008}
 dialog button{display:block;width:100%;text-align:left;padding:14px 6px;border-bottom:1px solid var(--bd)}
 #toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;z-index:9;max-width:90vw;text-align:center}
+/* ---- Conta (Supabase Auth) ---- */
+#accBtn{position:relative}
+#accBtn::after{content:"";position:absolute;right:5px;bottom:5px;width:10px;height:10px;border-radius:50%;background:var(--mut);border:2px solid var(--bg)}
+#accBtn[data-state=authenticated]::after{background:#2fb344}#accBtn[data-state=unverified]::after{background:#e0a100}#accBtn[data-state=recovery]::after{background:var(--ac)}#accBtn[data-state=disabled]{opacity:.55}
+.auth{width:min(94vw,400px);max-height:90dvh;overflow:auto;padding:18px}
+.auth-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}.auth h2{font-size:20px;margin:0}
+.auth button{display:inline-block;width:auto;text-align:center;border-bottom:0;padding:12px 16px;border-radius:12px;font-size:16px;min-height:44px}
+.auth .x{padding:8px 12px;color:var(--mut)}
+.auth .primary{display:block;width:100%;background:var(--ac);color:#fff;font-weight:600;margin-top:14px}.auth .primary[disabled]{opacity:.6}
+.auth .ghost{background:none;color:var(--ac);padding:10px 6px;margin-top:4px}
+.auth .tabs{display:flex;gap:6px;margin:8px 0 2px}.auth .tabs button{flex:1;background:var(--bg);color:var(--mut)}.auth .tabs button[aria-selected=true]{background:var(--ac);color:#fff}
+.auth label{display:block;font-size:14px;color:var(--mut);margin:12px 0 4px}
+.auth input[type=email],.auth input[type=password],.auth input[type=text]{width:100%;padding:12px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--fg);font-size:16px}
+.auth .chk{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px}.auth .chk input{width:18px;height:18px}
+.auth .muted{color:var(--mut);font-size:13px}.auth p{margin:10px 0}
+.auth .msg{margin:12px 0 0;padding:10px 12px;border-radius:10px;font-size:14px;background:var(--bg);border-left:4px solid var(--ac)}
+.auth .msg.error{border-left-color:#e5484d}.auth .msg.warn{border-left-color:#e0a100}.auth .msg.info{border-left-color:#2fb344}
