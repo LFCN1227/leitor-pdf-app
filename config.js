@@ -7,5 +7,5 @@
 // desenho; quem protege os dados é o RLS do banco.
 // Vazio = recurso de conta desativado; o leitor funciona 100% local normalmente.
 // =====================================================================
-export const SUPABASE_URL = '';
-export const SUPABASE_KEY = '';
+export const SUPABASE_URL = 'https://nupefsciobwkkyrysrcw.supabase.co';
+export const SUPABASE_KEY = 'sb_publishable_mp0w--taGkgpBmu3wGNHAg_A4SEsBbY';
