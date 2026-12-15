@@ -1,0 +1,8 @@
+-- ============ NÃO EXECUTE AGORA ============
+-- Só para a etapa de lixeira/purga (Etapa 6), quando houver necessidade real de apagar.
+-- Dá a cada usuário DELETE apenas nas PRÓPRIAS linhas/objetos.
+-- grant delete on table public.books, public.marks to authenticated;
+-- create policy books_delete_own on public.books for delete to authenticated using ((select auth.uid()) = user_id);
+-- create policy marks_delete_own on public.marks for delete to authenticated using ((select auth.uid()) = user_id);
+-- create policy leitor_pdfs_delete_own on storage.objects for delete to authenticated
+--   using (bucket_id = 'pdfs' and (storage.foldername(name))[1] = (select auth.uid())::text);
