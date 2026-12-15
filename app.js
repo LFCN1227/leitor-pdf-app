@@ -19,7 +19,7 @@ const db=await new Promise((ok,no)=>{const r=indexedDB.open('leitor-pdf',2);
   r.onblocked=()=>toast('Feche as outras abas do app para atualizar os dados');
   r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
 db.onversionchange=()=>db.close();
-const tx=(s,m,f)=>new Promise((ok,no)=>{const t=db.transaction(s,m);let r;try{r=f(t)}catch(e){return no(e)}t.oncomplete=()=>ok(r&&r.result);t.onerror=t.onabort=()=>no(t.error)});
+const tx=(s,m,f)=>new Promise((ok,no)=>{const t=db.transaction(s,m);let r;try{r=f(t)}catch(e){return no(e)}t.oncomplete=()=>{ok(r&&r.result);if(m==='readwrite'&&[].concat(s).some(x=>x==='books'||x==='marks'))document.dispatchEvent(new Event('leitor:changed'))};t.onerror=t.onabort=()=>no(t.error)});/* 'leitor:changed' só avisa a sincronização (Etapa 3) de que há algo novo; sem sync carregada, não faz nada */
 const all=s=>tx(s,'readonly',t=>t.objectStore(s).getAll()),get=(s,k)=>tx(s,'readonly',t=>t.objectStore(s).get(k)),put=(s,v)=>tx(s,'readwrite',t=>t.objectStore(s).put(v)),del=(s,k)=>tx(s,'readwrite',t=>t.objectStore(s).delete(k));
 const mut=(s,id,fn)=>tx(s,'readwrite',t=>{const o=t.objectStore(s);o.get(id).onsuccess=e=>{const v=e.target.result;if(v){fn(v);o.put(v)}}});
 const sha256=async buf=>{try{if(!crypto.subtle)return null;return[...new Uint8Array(await crypto.subtle.digest('SHA-256',buf))].map(x=>x.toString(16).padStart(2,'0')).join('')}catch{return null}};
@@ -113,19 +113,20 @@ $('#menuBtn').onclick=async()=>{const e=await navigator.storage?.estimate?.();$(
 $('#close').onclick=()=>$('#menu').close();$('#menu').onclick=e=>{if(e.target.id==='menu')e.target.close()};
 $('#exp').onclick=async()=>{$('#menu').close();try{
   const full=confirm('Incluir os PDFs no backup?\n\nOK = completo (arquivo maior)\nCancelar = só progresso, capas e marcadores'),books=(await all('books')).filter(b=>!b.deletedAt),parts=['{"v":2,"books":['];toast('Gerando backup…');
-  for(let i=0;i<books.length;i++){const b=books[i],f=full&&await get('files',b.id);parts.push((i?',':'')+JSON.stringify({...b,cover:b.cover?await b64(b.cover):null,file:f?await b64(f.blob):null}))}
-  const live=new Set(books.map(b=>b.id));parts.push('],"marks":'+JSON.stringify((await all('marks')).filter(m=>!m.deletedAt&&live.has(m.bookId)))+'}');
+  for(let i=0;i<books.length;i++){const b=books[i],f=full&&await get('files',b.id);const {remote:_r,syncHold:_h,...bb}=b;/* estado de sincronização é local do aparelho: não vai para o backup */parts.push((i?',':'')+JSON.stringify({...bb,cover:b.cover?await b64(b.cover):null,file:f?await b64(f.blob):null}))}
+  const live=new Set(books.map(b=>b.id));parts.push('],"marks":'+JSON.stringify((await all('marks')).filter(m=>!m.deletedAt&&live.has(m.bookId)).map(({remote:_r,syncHold:_h,...m})=>m))+'}');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts,{type:'application/json'}));a.download=`leitor-pdf-backup-${new Date().toISOString().slice(0,10)}.json`;document.body.append(a);a.click();a.remove();toast('Backup gerado')
 }catch(err){toast('Falha ao gerar backup: '+(err.message||err))}};
 $('#res').onclick=()=>{$('#menu').close();$('#restore').click()};
 $('#restore').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{
   const j=JSON.parse(await f.text());if(!j.books)throw Error('arquivo inválido');let n=0,u=0,s=0;
   const nb=m=>({...m,updatedAt:m.updatedAt??Math.max(m.last||0,m.added||0),progressAt:m.progressAt??(m.last||0),deletedAt:null,sha256:m.sha256||null,syncPending:1});
-  for(const b of j.books){const {file,cover:c,...m0}=b,m=nb(m0),ex=await get('books',m.id);m.cover=c?await (await fetch(c)).blob():null;m.sha256=m.sha256||(ex&&ex.sha256)||null;
+  for(const b of j.books){const {file,cover:c,remote:_r,syncHold:_h,...m0}=b,m=nb(m0),ex=await get('books',m.id);m.cover=c?await (await fetch(c)).blob():null;m.sha256=m.sha256||(ex&&ex.sha256)||null;
+    m.remote=ex&&ex.remote?ex.remote:null;if(ex&&ex.syncHold)m.syncHold=ex.syncHold;/* preserva o vínculo com a nuvem do livro que já existe aqui; livro vindo do backup começa sem vínculo */
     if(file){const blob=await (await fetch(file)).blob(),hasF=await get('files',m.id);/* PDF já existente nunca é sobrescrito */
       await tx(['books','files'],'readwrite',t=>{t.objectStore('books').put(m);if(!hasF)t.objectStore('files').put({id:m.id,blob})});n++}
     else if(ex){await mut('books',m.id,v=>{v.page=m.page;v.pct=m.pct;v.last=m.last;v.progressAt=m.progressAt;v.deletedAt=null;v.updatedAt=Math.max(v.updatedAt||0,m.updatedAt);v.syncPending=1});u++}else s++}
-  for(const m of j.marks||[])if(await get('books',m.bookId))await put('marks',{...m,updatedAt:m.updatedAt??(m.created||0),deletedAt:null,syncPending:1});
+  for(const m0 of j.marks||[])if(await get('books',m0.bookId)){const {remote:_r,syncHold:_h,...m}=m0,exm=await get('marks',m.id);await put('marks',{...m,updatedAt:m.updatedAt??(m.created||0),deletedAt:null,syncPending:1,remote:exm&&exm.remote?exm.remote:null})}
   toast(`Restaurado: ${n} livro(s), ${u} progresso(s) atualizado(s)`+(s?`, ${s} sem PDF no backup ignorado(s)`:''));render();backfill()
 }catch(err){toast('Falha ao restaurar: '+(err.message||err))}};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});

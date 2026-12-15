@@ -26,3 +26,7 @@ Depois de enviar os arquivos ao GitHub, aguarde ~1 min, abra o app com internet 
 
 ## Limites
 PDFs com senha não são suportados. Backup completo é um JSON único em memória: bibliotecas acima de ~500 MB devem usar o backup leve.
+
+
+## Sincronização (Etapa 3)
+Veja `docs/SINCRONIZACAO.md`. Sincroniza só metadados (biblioteca, progresso, marcadores); PDFs continuam locais. Testes: `python3 tests/sync/run_all.py`. SQL do Supabase em `supabase/`.

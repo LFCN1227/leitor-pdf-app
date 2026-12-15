@@ -46,3 +46,12 @@ dialog button{display:block;width:100%;text-align:left;padding:14px 6px;border-b
 .auth .muted{color:var(--mut);font-size:13px}.auth p{margin:10px 0}
 .auth .msg{margin:12px 0 0;padding:10px 12px;border-radius:10px;font-size:14px;background:var(--bg);border-left:4px solid var(--ac)}
 .auth .msg.error{border-left-color:#e5484d}.auth .msg.warn{border-left-color:#e0a100}.auth .msg.info{border-left-color:#2fb344}
+
+/* ---- Sincronização (Etapa 3) ---- */
+#accBtn[data-state=authenticated][data-sync=syncing]::after{background:var(--ac);animation:sy 1s ease-in-out infinite}
+#accBtn[data-state=authenticated][data-sync=offline]::after{background:#e0a100}
+#accBtn[data-state=authenticated][data-sync=conflict]::after{background:#e07a00;border-radius:3px}
+#accBtn[data-state=authenticated][data-sync=error]::after,#accBtn[data-state=authenticated][data-sync=auth]::after,#accBtn[data-state=authenticated][data-sync=blocked]::after{background:#e5484d}
+@keyframes sy{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){#accBtn::after{animation:none!important}}
+.syncbox{margin:12px 0;padding:10px 12px;border:1px solid var(--bd);border-radius:12px;background:var(--bg)}.syncbox .msg{margin:0 0 6px;background:var(--card)}.syncbox .ghost,.syncbox .primary{width:100%;margin-top:6px}
+.conflict{padding:10px 0;border-top:1px solid var(--bd)}.conflict .two{display:flex;gap:6px}.conflict .two button{flex:1;border:1px solid var(--bd);font-size:14px;padding:10px 6px}

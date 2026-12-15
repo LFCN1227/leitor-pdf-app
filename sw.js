@@ -1,6 +1,6 @@
 const PREFIX='leitor-pdf-app-'; // prefixo exclusivo deste projeto: só caches com ele são gerenciados/apagados aqui (outros PWAs em *.github.io não são tocados)
-const V=PREFIX+'v5'; // aumente (v6, v7...) ao publicar uma nova versão
-const A=['./','index.html','style.css','app.js','config.js','auth.js','auth-ui.js','manifest.webmanifest','vendor/pdf.min.js','vendor/pdf.worker.min.js','icons/icon-192.png','icons/icon-512.png','icons/maskable-512.png'];
+const V=PREFIX+'v6'; // aumente (v6, v7...) ao publicar uma nova versão
+const A=['./','index.html','style.css','app.js','config.js','auth.js','auth-ui.js','sync.js','sync-ui.js','manifest.webmanifest','vendor/pdf.min.js','vendor/pdf.worker.min.js','icons/icon-192.png','icons/icon-512.png','icons/maskable-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(V).then(c=>c.addAll(A.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith(PREFIX)&&x!==V).map(x=>caches.delete(x)))).then(()=>clients.claim())));
 self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET'||new URL(r.url).origin!==location.origin)return; // externas (APIs) passam direto para a rede

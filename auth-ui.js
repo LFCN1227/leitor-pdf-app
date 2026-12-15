@@ -20,8 +20,8 @@ function bodyHtml() {
   if (s === 'disabled') return '<p><b>Conta indisponível.</b> O recurso de conta ainda não foi configurado neste app (<code>config.js</code>).</p><p class="muted">Nada muda para você: seus PDFs, progresso, marcadores e backup continuam funcionando normalmente neste aparelho.</p>';
   if (s === 'loading') return '<p class="muted" id="authLoading">Verificando sessão…</p>';
   if (s === 'recovery') return `<p>Defina uma nova senha para <b>${em}</b>.</p><form id="fRec" novalidate>${fld('rp1', 'password', 'password', 'Nova senha', 'autocomplete="new-password" minlength="8"')}${hint}${fld('rp2', 'password', 'password2', 'Repita a nova senha', 'autocomplete="new-password"')}${showpw}<button class="primary" type="submit">Salvar nova senha</button></form><button class="ghost" data-act="cancel-recovery" type="button">Cancelar e sair</button>`;
-  if (s === 'authenticated') return `<p>Conectado como <b>${em}</b></p><p class="muted">Sessão verificada com o servidor.</p><p class="muted">Por enquanto sua conta só identifica você: livros, progresso e marcadores continuam salvos <b>apenas neste aparelho</b>. A sincronização entre aparelhos virá em uma próxima etapa.</p><button class="primary" data-act="logout" type="button">Sair da conta</button>`;
-  if (s === 'unverified') return `<p>Conta salva neste aparelho: <b>${em}</b></p><p><b>Sessão não verificada.</b> ${navigator.onLine === false ? 'Você está sem internet.' : 'Não foi possível falar com o servidor agora.'} Você continua lendo seus PDFs normalmente.</p><button class="primary" data-act="retry" type="button">Tentar novamente</button><button class="ghost" data-act="logout" type="button">Sair da conta neste aparelho</button>`;
+  if (s === 'authenticated') return `<p>Conectado como <b>${em}</b></p><p class="muted">Sessão verificada com o servidor.</p><p class="muted">Seus <b>PDFs</b> continuam salvos <b>apenas neste aparelho</b>. Biblioteca, progresso e marcadores são sincronizados entre seus aparelhos (sem enviar os arquivos).</p><div id="syncBox" class="syncbox"></div><button class="primary" data-act="logout" type="button">Sair da conta</button>`;
+  if (s === 'unverified') return `<p>Conta salva neste aparelho: <b>${em}</b></p><p><b>Sessão não verificada.</b> ${navigator.onLine === false ? 'Você está sem internet.' : 'Não foi possível falar com o servidor agora.'} Você continua lendo seus PDFs normalmente.</p><div id="syncBox" class="syncbox"></div><button class="primary" data-act="retry" type="button">Tentar novamente</button><button class="ghost" data-act="logout" type="button">Sair da conta neste aparelho</button>`;
   if (view === 'confirm') return `<p><b>Confirme seu e-mail.</b> Enviamos um link para <b>${esc(pending)}</b>. Abra a mensagem (veja também o spam) e toque no link; você voltará para o app já conectado.</p><button class="ghost" data-act="view-in" type="button">Voltar para entrar</button>`;
   if (view === 'forgot') return `<p>Informe seu e-mail e enviaremos um link para criar uma nova senha.</p><form id="fForgot" novalidate>${fld('fe', 'email', 'email', 'E-mail', 'autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false"')}<button class="primary" type="submit">Enviar link de recuperação</button></form><button class="ghost" data-act="view-in" type="button">Voltar para entrar</button>`;
   const tabs = `<div class="tabs" role="tablist"><button type="button" role="tab" data-act="view-in" aria-selected="${view === 'in'}">Entrar</button><button type="button" role="tab" data-act="view-up" aria-selected="${view === 'up'}">Criar conta</button></div>`;
@@ -37,6 +37,7 @@ function render() {
   const dlg = $('#authDlg'); if (!dlg) return;
   $('#authBody').innerHTML = bodyHtml(); const m = flash || st.notice; setMsg(m?.kind, m?.text);
   sig = [st.status, view, !!m, m?.text].join('|');
+  document.dispatchEvent(new Event('leitor:authrender'));
   const f = dlg.querySelector('input:not([type=checkbox])'); if (f && dlg.open && st.status !== 'loading') f.focus({ preventScroll: true });
 }
 function open() { const dlg = $('#authDlg'); if (!dlg.open) dlg.showModal(); render(); }
@@ -78,6 +79,7 @@ export async function start() {
   try { auth = createAuth({ url: cfg.SUPABASE_URL, key: cfg.SUPABASE_KEY }); } catch (e) { fatal = e.message; st = { status: 'disabled', user: null, notice: null }; updateBtn(); render(); return; }
   auth.subscribe((s) => { st = s; updateBtn(); if (dlg.open) { const m = flash || s.notice; if ([s.status, view, !!m, m?.text].join('|') !== sig) render(); } });
   auth.listen(window); await auth.init();
+  import('./sync-ui.js').then((m) => m.start({ auth })).catch((e) => console.warn('Sincronização indisponível (o leitor continua normal):', e));
   const s = auth.getState(), n = s.notice;
   if (s.status === 'recovery') { view = 'recovery'; open(); }
   else if (n && n.open) { view = n.expiredLink ? 'forgot' : 'in'; open(); }
