@@ -30,3 +30,6 @@ PDFs com senha não são suportados. Backup completo é um JSON único em memór
 
 ## Sincronização (Etapa 3)
 Veja `docs/SINCRONIZACAO.md`. Sincroniza só metadados (biblioteca, progresso, marcadores); PDFs continuam locais. Testes: `python3 tests/sync/run_all.py`. SQL do Supabase em `supabase/`.
+
+## Envio de PDFs (Etapa 4)
+Veja `docs/UPLOAD_PDFS.md`. PDFs vão para o bucket privado `pdfs` (`<user_id>/<book_id>.pdf`); o original continua no aparelho. Testes: `python3 tests/sync/run_all.py`.

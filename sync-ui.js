@@ -1,11 +1,12 @@
 // sync-ui.js — interface mínima da sincronização (Etapa 3): estado, última sincronização, erros e conflitos.
 // Carregado de forma DINÂMICA pelo auth-ui.js: qualquer falha aqui NUNCA impede o leitor (nem a conta) de funcionar.
 import { createSync, idbStore, openLeitorDb } from './sync.js';
+import { createUploader } from './upload.js';
 import * as cfg from './config.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const when = (t) => (t ? new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca');
-let eng = null, auth = null, timer = null, retry = null, tries = 0, since = 0, dlgMsg = '';
+let eng = null, up = null, auth = null, timer = null, retry = null, tries = 0, since = 0, dlgMsg = '', lastStatus = 'idle', upItems = [], upT = null, upRetry = null, upTries = 0, uid0 = null;
 const authed = () => auth && auth.getState().status === 'authenticated';
 export const _test = { get engine() { return eng; } };
 
@@ -16,7 +17,38 @@ function request(ms = 0) {   // debounce com espera máxima de 30 s (leitura con
 function onState(s) {
   const b = $('#accBtn'); if (b) { if (authed()) b.dataset.sync = s.status; else delete b.dataset.sync; }
   clearTimeout(retry); if (['offline', 'error'].includes(s.status)) { tries++; retry = setTimeout(() => request(0), Math.min(600000, 30000 * 2 ** Math.min(tries, 5))); } else if (s.status === 'ok') tries = 0;
+  const prevS = lastStatus; lastStatus = s.status; if (prevS === 'syncing' && (s.status === 'ok' || s.status === 'conflict')) kickUpload();
   render();
+}
+function kickUpload() { if (up && authed()) up.getAuto().then((a) => { if (a) up.run(); }).catch(() => {}); }
+function onUp(s) {
+  updateBar(s); clearTimeout(upRetry);
+  if (['offline', 'error'].includes(s.status)) { upTries++; upRetry = setTimeout(kickUpload, Math.min(600000, 30000 * 2 ** Math.min(upTries, 5))); } else if (s.status === 'idle' && s.counts.error + s.counts.pending >= 0) upTries = 0;
+  if (!upT) upT = setTimeout(async () => { upT = null; try { upItems = await up.items(); } catch { return; } decorate(); render(); }, 350);
+}
+const UPST = { sent: '☁ na nuvem', sending: '☁ enviando', pending: '☁ pendente', error: '⚠ erro no envio' };
+function decorate() {   // selo em cada cartão da biblioteca: pendente / enviando / enviado / erro
+  const list = $('#list'); if (!list) return; const on = authed(), by = new Map(upItems.map((i) => [i.id, i]));
+  for (const c of list.querySelectorAll('.card[data-id]')) {
+    let tag = c.querySelector('.cloudtag'); const it = on ? by.get(c.dataset.id) : null;
+    if (!it) { tag?.remove(); continue; }
+    if (!tag) { tag = document.createElement('span'); tag.className = 'cloudtag'; (c.querySelector('.meta') || c).append(tag); }
+    tag.dataset.st = it.state; tag.textContent = UPST[it.state] + (it.state === 'sending' ? ' ' + (it.pct || 0) + '%' : ''); tag.title = it.msg || it.note || '';
+  }
+}
+function updateBar(s) {   // progresso ao vivo sem recriar o painel (não atrapalha cliques)
+  const c = s.current, bar = $('#upBar'), cur = $('#upCur'); if (bar) { bar.hidden = !c; const i = bar.firstElementChild; if (i && c) i.style.width = c.pct + '%'; }
+  if (cur) cur.textContent = c ? `Enviando «${c.title}» — ${c.pct}%` : '';
+  if (c) { const t = document.querySelector(`.card[data-id="${CSS.escape(c.id)}"] .cloudtag`); if (t) { t.dataset.st = 'sending'; t.textContent = UPST.sending + ' ' + c.pct + '%'; } }
+}
+function upHtml() {
+  if (!up) return ''; const s = up.getState(), c = s.counts, it = upItems.filter((i) => i.state === 'error' || (i.state === 'pending' && i.note)).slice(0, 6);
+  const msg = s.lastError ? `<div class="msg ${s.status === 'offline' ? 'warn' : 'error'}" role="status">${esc(s.lastError)}</div>` : '';
+  return `<div class="upbox" id="upBox"><b>PDFs na nuvem</b><p class="muted" id="upSum">${c.sent} enviado(s) · ${c.sending} enviando · ${c.pending} pendente(s) · ${c.error} com erro. O PDF original continua neste aparelho.</p>${msg}` +
+    `<div class="bar" id="upBar" ${s.current ? '' : 'hidden'}><i style="width:${s.current ? s.current.pct : 0}%"></i></div><p class="muted" id="upCur">${s.current ? esc(`Enviando «${s.current.title}» — ${s.current.pct}%`) : ''}</p>` +
+    it.map((i) => `<p class="muted upitem"><b>«${esc(i.title)}»</b>: ${esc(i.state === 'error' ? i.msg : i.note)}${i.state === 'error' ? ` <button class="link" type="button" data-up-act="retry" data-id="${esc(i.id)}">Tentar novamente</button>` : ''}</p>`).join('') +
+    `<button class="ghost" type="button" data-up-act="now" ${s.status === 'running' ? 'disabled' : ''}>Enviar PDFs agora</button>` +
+    `<label class="chk"><input type="checkbox" id="upAuto" ${s.auto ? 'checked' : ''}> Enviar PDFs automaticamente</label><p class="muted">Limite de 50 MB por arquivo. Ainda não há download dos PDFs em outro aparelho.</p></div>`;
 }
 function summary(s) {
   const a = auth.getState().status, pend = s.pending ? ` ${s.pending} alteração(ões) aguardando envio.` : '';
@@ -39,7 +71,7 @@ function render() {
     `<button class="ghost" type="button" data-sync-act="now" ${s.status === 'syncing' ? 'disabled' : ''}>Sincronizar agora</button>` +
     (s.conflicts ? `<button class="primary" type="button" data-sync-act="conflicts">Resolver conflitos (${s.conflicts})</button>` : '') +
     (s.status === 'error' && s.held ? '<button class="ghost" type="button" data-sync-act="retry">Tentar novamente os itens com erro</button>' : '') +
-    (s.status === 'blocked' ? '<button class="primary" type="button" data-sync-act="relink">Vincular esta biblioteca à conta atual</button>' : '');
+    (s.status === 'blocked' ? '<button class="primary" type="button" data-sync-act="relink">Vincular esta biblioteca à conta atual</button>' : '') + upHtml();
 }
 const KIND = { progress: 'Leitura', meta: 'Título', delete: 'Exclusão', mark: 'Marcador' };
 function describe(c) {
@@ -60,6 +92,8 @@ async function openConflicts() {
   if (!d.open) d.showModal();
 }
 async function onClick(e) {
+  const u = e.target.closest('[data-up-act]');
+  if (u && up) { try { if (u.dataset.upAct === 'now') up.run(); else if (u.dataset.upAct === 'retry') await up.retry(u.dataset.id); } catch (err) { console.warn('upload-ui', err); } return; }
   const t = e.target.closest('[data-sync-act],[data-sync-resolve]'); if (!t || !eng) return;
   try {
     if (t.dataset.syncResolve) { dlgMsg = ''; t.disabled = true; try { await eng.resolveConflict(t.dataset.key, t.dataset.syncResolve); } catch { dlgMsg = 'Não foi possível resolver agora (sem conexão?). Nada foi alterado.'; } await openConflicts(); request(200); return; }
@@ -73,10 +107,15 @@ async function onClick(e) {
 }
 export async function start({ auth: a }) {
   auth = a; if (!a || !a.configured) return;
-  eng = createSync({ store: idbStore(await openLeitorDb()), url: cfg.SUPABASE_URL, key: cfg.SUPABASE_KEY, getToken: () => auth.getAccessToken(), getUserId: () => auth.getState().user?.id, onUnauthorized: () => auth.revalidate(true) });
-  eng.subscribe(onState); let prev = auth.getState().status;
-  auth.subscribe((s) => { const was = prev; prev = s.status; const b = $('#accBtn'); if (s.status !== 'authenticated' && b) delete b.dataset.sync; if (s.status === 'authenticated' && was !== 'authenticated') request(300); render(); });
+  const store = idbStore(await openLeitorDb()), common = { store, url: cfg.SUPABASE_URL, key: cfg.SUPABASE_KEY, getToken: () => auth.getAccessToken(), getUserId: () => auth.getState().user?.id, onUnauthorized: () => auth.revalidate(true) };
+  eng = createSync(common); up = createUploader(common); eng.subscribe(onState); up.subscribe(onUp); let prev = auth.getState().status;
+  auth.subscribe((s) => { const was = prev; prev = s.status; const b = $('#accBtn'); const id = s.user?.id || null;
+    if (s.status !== 'authenticated' || (uid0 && id && id !== uid0)) up.abort();   // sair da conta ou trocar de conta interrompe qualquer envio em andamento
+    uid0 = s.status === 'authenticated' ? id : null; if (s.status !== 'authenticated' && b) delete b.dataset.sync;
+    if (s.status === 'authenticated' && was !== 'authenticated') request(300); decorate(); render(); });
+  document.addEventListener('change', (e) => { if (e.target && e.target.id === 'upAuto' && up) up.setAuto(e.target.checked).then(() => { if (e.target.checked) kickUpload(); }); });
+  new MutationObserver(decorate).observe($('#list') || document.body, { childList: true });
   addEventListener('online', () => request(800)); document.addEventListener('visibilitychange', () => { if (!document.hidden) request(1500); });
   document.addEventListener('leitor:changed', () => request(4000)); document.addEventListener('leitor:authrender', render); document.addEventListener('click', onClick);
-  setInterval(() => { if (!document.hidden) request(0); }, 60000); eng.counts().then(render).catch(() => {}); render();
+  setInterval(() => { if (!document.hidden) request(0); }, 60000); eng.counts().then(render).catch(() => {}); up.counts().then(async () => { upItems = await up.items(); decorate(); render(); }).catch(() => {}); render();
 }

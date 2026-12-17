@@ -55,3 +55,9 @@ dialog button{display:block;width:100%;text-align:left;padding:14px 6px;border-b
 @keyframes sy{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){#accBtn::after{animation:none!important}}
 .syncbox{margin:12px 0;padding:10px 12px;border:1px solid var(--bd);border-radius:12px;background:var(--bg)}.syncbox .msg{margin:0 0 6px;background:var(--card)}.syncbox .ghost,.syncbox .primary{width:100%;margin-top:6px}
 .conflict{padding:10px 0;border-top:1px solid var(--bd)}.conflict .two{display:flex;gap:6px}.conflict .two button{flex:1;border:1px solid var(--bd);font-size:14px;padding:10px 6px}
+
+/* ---- Envio de PDFs (Etapa 4) ---- */
+.cloudtag{display:inline-block;margin-top:4px;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--card);border:1px solid var(--bd);color:var(--mut,#667)}
+.cloudtag[data-st=sent]{color:#1a7f37}.cloudtag[data-st=sending]{color:var(--ac)}.cloudtag[data-st=error]{color:#c62828;border-color:#c62828}
+.upbox{margin-top:12px;padding-top:10px;border-top:1px solid var(--bd)}.upbox .bar{height:6px;border-radius:3px;background:var(--bd);overflow:hidden;margin:6px 0}.upbox .bar i{display:block;height:100%;background:var(--ac);transition:width .2s}
+.upbox .chk{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:14px}.upitem .link{border:0;background:none;color:var(--ac);text-decoration:underline;padding:0;font-size:inherit}

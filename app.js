@@ -113,7 +113,7 @@ $('#menuBtn').onclick=async()=>{const e=await navigator.storage?.estimate?.();$(
 $('#close').onclick=()=>$('#menu').close();$('#menu').onclick=e=>{if(e.target.id==='menu')e.target.close()};
 $('#exp').onclick=async()=>{$('#menu').close();try{
   const full=confirm('Incluir os PDFs no backup?\n\nOK = completo (arquivo maior)\nCancelar = só progresso, capas e marcadores'),books=(await all('books')).filter(b=>!b.deletedAt),parts=['{"v":2,"books":['];toast('Gerando backup…');
-  for(let i=0;i<books.length;i++){const b=books[i],f=full&&await get('files',b.id);const {remote:_r,syncHold:_h,...bb}=b;/* estado de sincronização é local do aparelho: não vai para o backup */parts.push((i?',':'')+JSON.stringify({...bb,cover:b.cover?await b64(b.cover):null,file:f?await b64(f.blob):null}))}
+  for(let i=0;i<books.length;i++){const b=books[i],f=full&&await get('files',b.id);const {remote:_r,syncHold:_h,cloudFile:_c,upErr:_u,...bb}=b;/* estado de sincronização é local do aparelho: não vai para o backup */parts.push((i?',':'')+JSON.stringify({...bb,cover:b.cover?await b64(b.cover):null,file:f?await b64(f.blob):null}))}
   const live=new Set(books.map(b=>b.id));parts.push('],"marks":'+JSON.stringify((await all('marks')).filter(m=>!m.deletedAt&&live.has(m.bookId)).map(({remote:_r,syncHold:_h,...m})=>m))+'}');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts,{type:'application/json'}));a.download=`leitor-pdf-backup-${new Date().toISOString().slice(0,10)}.json`;document.body.append(a);a.click();a.remove();toast('Backup gerado')
 }catch(err){toast('Falha ao gerar backup: '+(err.message||err))}};
@@ -121,8 +121,8 @@ $('#res').onclick=()=>{$('#menu').close();$('#restore').click()};
 $('#restore').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{
   const j=JSON.parse(await f.text());if(!j.books)throw Error('arquivo inválido');let n=0,u=0,s=0;
   const nb=m=>({...m,updatedAt:m.updatedAt??Math.max(m.last||0,m.added||0),progressAt:m.progressAt??(m.last||0),deletedAt:null,sha256:m.sha256||null,syncPending:1});
-  for(const b of j.books){const {file,cover:c,remote:_r,syncHold:_h,...m0}=b,m=nb(m0),ex=await get('books',m.id);m.cover=c?await (await fetch(c)).blob():null;m.sha256=m.sha256||(ex&&ex.sha256)||null;
-    m.remote=ex&&ex.remote?ex.remote:null;if(ex&&ex.syncHold)m.syncHold=ex.syncHold;/* preserva o vínculo com a nuvem do livro que já existe aqui; livro vindo do backup começa sem vínculo */
+  for(const b of j.books){const {file,cover:c,remote:_r,syncHold:_h,cloudFile:_c,upErr:_u,...m0}=b,m=nb(m0),ex=await get('books',m.id);m.cover=c?await (await fetch(c)).blob():null;m.sha256=m.sha256||(ex&&ex.sha256)||null;
+    m.remote=ex&&ex.remote?ex.remote:null;if(ex&&ex.syncHold)m.syncHold=ex.syncHold;if(ex&&ex.cloudFile)m.cloudFile=ex.cloudFile;/* vínculo do PDF com a nuvem é do aparelho/conta; backup não leva nem apaga *//* preserva o vínculo com a nuvem do livro que já existe aqui; livro vindo do backup começa sem vínculo */
     if(file){const blob=await (await fetch(file)).blob(),hasF=await get('files',m.id);/* PDF já existente nunca é sobrescrito */
       await tx(['books','files'],'readwrite',t=>{t.objectStore('books').put(m);if(!hasF)t.objectStore('files').put({id:m.id,blob})});n++}
     else if(ex){await mut('books',m.id,v=>{v.page=m.page;v.pct=m.pct;v.last=m.last;v.progressAt=m.progressAt;v.deletedAt=null;v.updatedAt=Math.max(v.updatedAt||0,m.updatedAt);v.syncPending=1});u++}else s++}
