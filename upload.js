@@ -65,12 +65,13 @@ export function createUploader(o) {
     const own = await store.getMeta('owner'); if (!own) throw new Skip('metadados ainda não sincronizados'); if (own.userId !== sub) throw new Blocked();
     return sub;
   }
-  // HEAD tem TRÊS resultados distintos: existe (200), não existe (SOMENTE 404) ou falha. Qualquer outra resposta NUNCA vira "não existe":
+  // HEAD tem TRÊS resultados distintos. O Storage real responde 400 OU 404 para objeto inexistente (é o que a função exists() do
+  // @supabase/storage-js também assume), então 400 e 404 = AUSENTE. Qualquer outra resposta NUNCA vira "não existe":
   // 5xx/408/425/429 => falha transitória (tenta depois); 403 => sem autorização para verificar (definitivo); demais códigos => erro definitivo.
   const headObject = async (path) => {
     const r = await http('HEAD', '/storage/v1/object/authenticated/pdfs/' + path);
     if (r.status === 200) { const n = r.headers && r.headers.get ? r.headers.get('content-length') : null, v = n === null || n === undefined || n === '' ? NaN : Number(n); return { state: 'exists', size: Number.isFinite(v) ? v : null }; }
-    if (r.status === 404) return { state: 'missing' };
+    if (r.status === 404 || r.status === 400) return { state: 'missing' };
     if (transient(r)) throw new Transient('verificação do arquivo na nuvem: HTTP ' + r.status);
     if (r.status === 403) throw new Fail('head-forbidden', 'Sem autorização para verificar este arquivo na nuvem. Nada foi enviado nem gravado.');
     throw new Fail('head-' + r.status, 'Resposta inesperada (' + r.status + ') ao verificar o arquivo na nuvem. Nada foi gravado.');
@@ -96,14 +97,14 @@ export function createUploader(o) {
     if (row.size_bytes != null && Number(row.size_bytes) !== blob.size) throw new Fail('size-mismatch', 'O tamanho local não confere com o registrado na nuvem.');
     // 2) o objeto já existe? (resposta perdida de uma tentativa anterior) => NÃO reenvia os bytes, só confirma no banco
     let h = await headObject(path), sent = false;
-    if (h.state === 'missing') {   // só um 404 autoriza enviar
+    if (h.state === 'missing') {   // só HEAD 400/404 (ausente) autoriza enviar
       if (await currentUid() !== uid) throw new AuthError('account-changed');
       const r = await http('POST', '/storage/v1/object/pdfs/' + path, { headers: { 'Content-Type': 'application/pdf', 'x-upsert': 'false', 'cache-control': 'max-age=3600' }, body: blob,
         onProgress: (p) => { live.set(id, { pct: Math.round(p * 100) }); emit({ current: { id, title: rec.title, pct: Math.round(p * 100) } }); } });
       if (r.status >= 200 && r.status < 300) sent = true;
       else if (isDup(r)) {   // "já existe": só vale se um HEAD CONFIRMAR o objeto; sem confirmação, file_path NÃO é gravado
         h = await headObject(path);
-        if (h.state === 'missing') {
+        if (h.state === 'missing') {   // HEAD 400/404 após o 409: não há confirmação => NENHUM PATCH
           if ((attempts.get(id) || 0) < 2) throw new Transient('a nuvem disse que o arquivo já existe, mas ele não foi encontrado para confirmação');
           throw new Fail('duplicate-unverified', 'A nuvem diz que o arquivo já existe, mas não foi possível confirmá-lo. Nada foi gravado no livro; tente novamente mais tarde.');
         }
