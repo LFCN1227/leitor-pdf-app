@@ -5,10 +5,10 @@ unique(user_id,sha256), marcador ativo único por página, FK, RLS por user_id=s
 documentados do PostgREST (SQLSTATE PTxyz -> HTTP xyz; 23505/23503 -> 409; 23514 -> 400; anon sem privilégio -> 401).
 Controles de teste (não existem no real): /__rest/reset, /__rest/state, /__rest/fail, /__rest/revoke_token.
 Uso: python3 mock_supabase.py --port 9100"""
-import argparse, copy, os, re, sys, threading
+import argparse, copy, hashlib, os, re, sys, threading, time
 from datetime import datetime, timezone, timedelta
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'auth'))
-from flask import jsonify, request
+from flask import jsonify, request, Response
 from mock_gotrue import create_app, unb64
 
 UTC = timezone.utc
@@ -31,10 +31,11 @@ def pts(v):
     return datetime.fromisoformat(s).astimezone(UTC)
 def fts(d): return None if d is None else d.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%S.%f') + '+00:00'
 
+S_CFG_DEFAULT = {}
 def register(app, key):
     L = threading.Lock()
     S = {}
-    def fresh(): return dict(books={}, marks={}, clock=datetime(2026, 12, 1, tzinfo=UTC), fail=[], revoked=set(), log=[], offset=0)
+    def fresh(): return dict(books={}, marks={}, clock=datetime(2026, 12, 1, tzinfo=UTC), fail=[], revoked=set(), log=[], offset=0, objects={}, cfg={'limit': 52428800, 'wrap400': False, 'slow': 0, **S_CFG_DEFAULT})
     S.update(fresh())
     def tick():
         real = datetime.now(UTC) + timedelta(seconds=S['offset'])
@@ -127,8 +128,8 @@ def register(app, key):
                 cv = coerce(k, val); ok = {'eq': cur == cv, 'neq': cur != cv, 'gt': cur is not None and cur > cv, 'gte': cur is not None and cur >= cv, 'lt': cur is not None and cur < cv}[op]
             if not ok: return False
         return True
-    def fail_check(phase):
-        if S['fail'] and S['fail'][0]['phase'] == phase and request.method == S['fail'][0].get('method', request.method):
+    def fail_check(phase, target='rest'):
+        if S['fail'] and S['fail'][0]['phase'] == phase and S['fail'][0].get('target', 'rest') == target and request.method == S['fail'][0].get('method', request.method):
             f = S['fail'][0]; f['n'] -= 1
             if f['n'] <= 0: S['fail'].pop(0)
             return f
@@ -188,12 +189,57 @@ def register(app, key):
                     if f: return jsonify(code='XX000', message='simulated lost response'), f.get('status', 504)
                     return (jsonify([out(r, cols) for r in staged]), 200) if 'return=representation' in prefer else ('', 204)
             except PgErr as e: return err(e)
+
+    # ---------- Storage (subconjunto): POST /storage/v1/object/<bucket>/<path>, HEAD|GET /storage/v1/object/authenticated/<bucket>/<path> ----------
+    UUID_PATH = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|jpg)'
+    def serr(code, error, msg, http=None):
+        h = 400 if (S['cfg']['wrap400'] and code in (403, 409, 413, 415)) else (http or code)   # o Storage real às vezes devolve o código só no corpo
+        return jsonify(statusCode=str(code), error=error, message=msg), h
+    @app.route('/storage/v1/object/<bucket>/<path:p>', methods=['POST', 'PUT'])
+    def st_upload(bucket, p):
+        if S['cfg'].get('slow'): time.sleep(S['cfg']['slow'])   # simula envio demorado (fora do lock global, para testar concorrência/aborto)
+        with L:
+            S['log'].append(dict(m='POST', t='storage', q={'path': p}, body={'ctype': request.headers.get('Content-Type'), 'upsert': request.headers.get('x-upsert'), 'len': request.content_length}))
+            try: uid = auth_user()
+            except PgErr as e: return serr(401, 'Unauthorized', e.msg)
+            f = fail_check('before', 'storage')
+            if f: return jsonify(statusCode=str(f.get('status', 500)), error='Internal', message='simulated storage failure'), f.get('status', 500)
+            if bucket != 'pdfs' or not re.match('^' + uid + '/' + UUID_PATH + '$', p): return serr(403, 'Unauthorized', 'new row violates row-level security policy')
+            if request.method == 'PUT' or request.headers.get('x-upsert', 'false').lower() == 'true': return serr(403, 'Unauthorized', 'new row violates row-level security policy')   # sem política de UPDATE
+            ct = (request.headers.get('Content-Type') or '').split(';')[0].strip()
+            if S['cfg'].get('reject_mime'): return serr(415, 'invalid_mime_type', f'mime type {ct} is not supported')
+            if ct not in ('application/pdf', 'image/jpeg'): return serr(415, 'invalid_mime_type', f'mime type {ct} is not supported')
+            data = request.get_data()
+            if len(data) > S['cfg']['limit']: return serr(413, 'Payload too large', 'The object exceeded the maximum allowed size')
+            if p in S['objects']: return serr(409, 'Duplicate', 'The resource already exists')
+            S['objects'][p] = dict(uid=uid, size=len(data), ctype=ct, sha=hashlib.sha256(data).hexdigest())
+            f = fail_check('after', 'storage')
+            if f: return jsonify(statusCode=str(f.get('status', 504)), error='Gateway', message='simulated lost response'), f.get('status', 504)
+            return jsonify(Id=hashlib.md5(p.encode()).hexdigest(), Key=f'{bucket}/{p}')
+    @app.route('/storage/v1/object/authenticated/<bucket>/<path:p>', methods=['GET', 'HEAD'])
+    def st_head(bucket, p):
+        with L:
+            S['log'].append(dict(m=request.method, t='storage', q={'path': p}, body=None))
+            try: uid = auth_user()
+            except PgErr as e: return serr(401, 'Unauthorized', e.msg)
+            o = S['objects'].get(p)
+            seq = S['cfg'].get('head_seq')   # teste: respostas forçadas de HEAD, uma por requisição ("real" = comportamento normal)
+            if seq and request.method == 'HEAD':
+                f = seq.pop(0)
+                if f != 'real': return Response(b'', int(f))
+            if bucket != 'pdfs' or o is None or o['uid'] != uid or not p.startswith(uid + '/'):
+                ms = int(S['cfg'].get('head_missing', 404))   # o Storage real pode responder 400 (ou 404) para objeto ausente
+                return Response(b'', ms) if request.method == 'HEAD' else serr(404, 'not_found', 'Object not found', http=ms)
+            return Response(b'\0' * o['size'], 200, headers={'Content-Length': str(o['size']), 'Content-Type': o['ctype']})
+    @app.post('/__rest/config')
+    def r_config():
+        S['cfg'].update(request.get_json() or {}); return jsonify(S['cfg'])
     @app.post('/__rest/reset')
     def r_reset():
         S.clear(); S.update(fresh()); return jsonify(ok=True)
     @app.get('/__rest/state')
     def r_state():
-        return jsonify(books=[out(r, BOOK_COLS) for r in S['books'].values()], marks=[out(r, MARK_COLS) for r in S['marks'].values()], log=S['log'])
+        return jsonify(books=[out(r, BOOK_COLS) for r in S['books'].values()], marks=[out(r, MARK_COLS) for r in S['marks'].values()], objects=[dict(name=k, **{x: v[x] for x in ('uid', 'size', 'ctype', 'sha')}) for k, v in S['objects'].items()], log=S['log'])
     @app.post('/__rest/fail')
     def r_fail():   # {"phase":"before"|"after","n":1,"method":"PATCH","status":500}: before = erro sem aplicar; after = aplica e PERDE a resposta
         S['fail'].append(request.get_json()); return jsonify(ok=True)
@@ -206,5 +252,5 @@ def register(app, key):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(); ap.add_argument('--port', type=int, default=9100); ap.add_argument('--key', default='sb_publishable_test_key_000000')
-    ap.add_argument('--site-url', default='http://localhost:8200/leitor-pdf-app/'); a = ap.parse_args()
-    app = create_app(a.key, a.site_url, {a.site_url, a.site_url.rstrip('/') + '/'}); register(app, a.key); app.run(port=a.port, threaded=True)
+    ap.add_argument('--site-url', default='http://localhost:8200/leitor-pdf-app/'); ap.add_argument('--head-missing', type=int, default=404); a = ap.parse_args()
+    app = create_app(a.key, a.site_url, {a.site_url, a.site_url.rstrip('/') + '/'}); register(app, a.key); S_CFG_DEFAULT['head_missing'] = a.head_missing; app.run(port=a.port, threaded=True)

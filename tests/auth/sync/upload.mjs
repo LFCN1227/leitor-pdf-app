@@ -34,7 +34,8 @@ const objs = async () => (await srv()).objects, books = async () => (await srv()
 const posts = (d) => d.reqs.filter((r) => r.m === 'POST' && /storage/.test(r.u)).length;
 const heads = (d) => d.reqs.filter((r) => r.m === 'HEAD').length;
 const fp = async (id, uid) => (await books()).find((b) => b.id === id && (!uid || b.user_id === uid))?.file_path;
-await post('/__reset', { confirm_email: false }); await post('/__rest/reset'); await post('/__rest/config', { limit: MAX_BYTES, wrap400: false, slow: 0, reject_mime: false });
+const HM = Number(process.env.HEAD_MISSING || 404);
+await post('/__reset', { confirm_email: false }); await post('/__rest/reset'); await post('/__rest/config', { limit: MAX_BYTES, wrap400: false, slow: 0, reject_mime: false, head_missing: HM }); console.log(`# servidor SIMULADO: HEAD de objeto ausente responde ${HM}`);
 await reg('envio@example.com'); await reg('outro@example.com');
 
 /* ---- U1-U3: upload bem-sucedido, file_path, estados e progresso ---- */
@@ -173,9 +174,20 @@ const rvd1 = await newBook('HEAD 403 antes do POST', false); await seqHead([403]
 ok('[REVISÃO d] HEAD 403 antes de enviar: NÃO é tratado como "não existe" => nenhum POST, nenhum PATCH, nada criado; erro "head-forbidden"; PDF local intacto', e1?.code === 'head-forbidden' && clientPosts(A, rvd1.id) === 0 && filePatches(A, rvd1.id) === 0 && !(await objs()).some((o) => o.name.includes(rvd1.id)) && (await fp(rvd1.id)) === null && (await A.st.get('files', rvd1.id)));
 const rvd2 = await newBook('409 + HEAD 403', true); await seqHead([404, 403]); await A.up.run(); const e2 = (await A.st.get('books', rvd2.id)).upErr;
 ok('[REVISÃO d] POST 409 seguido de HEAD 403: NÃO grava file_path (nenhum PATCH); erro "head-forbidden"; objeto existente intacto', e2?.code === 'head-forbidden' && filePatches(A, rvd2.id) === 0 && (await fp(rvd2.id)) === null && (await objs()).filter((o) => o.name.includes(rvd2.id)).length === 1);
-// 404 é o ÚNICO "não existe": outros códigos nunca autorizam envio
-const rvd3 = await newBook('HEAD 400', false); await seqHead([400]); await A.up.run();
-ok('[REVISÃO] HEAD 400 (resposta inesperada) NÃO é "objeto inexistente": nenhum POST, nenhum PATCH, erro "head-400"', (await A.st.get('books', rvd3.id)).upErr?.code === 'head-400' && clientPosts(A, rvd3.id) === 0 && filePatches(A, rvd3.id) === 0);
+// 400 e 404 = AUSENTE (comportamento do Storage real e de exists() do storage-js): permitem o envio
+const rvd3 = await newBook('HEAD 400 antes do POST', false); await seqHead([400]); await A.up.run();
+ok('[REVISÃO] HEAD 400 antes do POST = objeto ausente: o envio É permitido (1 POST, file_path gravado depois, sem erro)', clientPosts(A, rvd3.id) === 1 && (await fp(rvd3.id)) === P(rvd3) && !(await A.st.get('books', rvd3.id)).upErr && (await A.st.get('books', rvd3.id)).cloudFile?.path === P(rvd3) && (await objs()).filter((o) => o.name.includes(rvd3.id)).length === 1);
+const rvd3b = await newBook('HEAD 404 antes do POST', false); await seqHead([404]); await A.up.run();
+ok('[REVISÃO] HEAD 404 antes do POST = objeto ausente: o envio É permitido (1 POST, file_path gravado depois, sem erro)', clientPosts(A, rvd3b.id) === 1 && (await fp(rvd3b.id)) === P(rvd3b) && !(await A.st.get('books', rvd3b.id)).upErr);
+const rv400 = await newBook('409 + HEAD 400', true); const sha400 = await objSha(rv400.id); await seqHead([404, 400]); await A.up.run();
+ok('[REVISÃO] POST 409 seguido de HEAD 400: NÃO há PATCH, file_path segue nulo, objeto existente intacto, sem erro definitivo (recuperável)', clientPosts(A, rv400.id) === 1 && filePatches(A, rv400.id) === 0 && (await fp(rv400.id)) === null && !(await A.st.get('books', rv400.id)).cloudFile && !(await A.st.get('books', rv400.id)).upErr && A.up.getState().status === 'error' && await objSha(rv400.id) === sha400);
+await seqHead([]); await A.up.run();
+ok('[REVISÃO] ... na rodada seguinte HEAD 200 acha o objeto, não reenvia (1 POST no total) e só então grava file_path', clientPosts(A, rv400.id) === 1 && filePatches(A, rv400.id) === 1 && (await fp(rv400.id)) === P(rv400));
+const rv500 = await newBook('HEAD 500', false); await seqHead([500]); await A.up.run();
+ok('[REVISÃO] HEAD 500 antes do POST: NÃO envia (nenhum POST/PATCH), sem erro definitivo, status "error"; depois envia (retentativa permitida)', clientPosts(A, rv500.id) === 0 && filePatches(A, rv500.id) === 0 && !(await A.st.get('books', rv500.id)).upErr && A.up.getState().status === 'error' && (await fp(rv500.id)) === null);
+await seqHead([]); await A.up.run(); ok('[REVISÃO] ... retentativa após o HEAD 500 conclui o envio (1 POST) e confirma', clientPosts(A, rv500.id) === 1 && (await fp(rv500.id)) === P(rv500));
+const rv405 = await newBook('HEAD 405 (inesperado)', false); await seqHead([405]); await A.up.run();
+ok('[REVISÃO] HEAD com código inesperado (405) NUNCA é "ausente": nenhum POST/PATCH, erro "head-405"', (await A.st.get('books', rv405.id)).upErr?.code === 'head-405' && clientPosts(A, rv405.id) === 0 && filePatches(A, rv405.id) === 0);
 const rvd4 = await newBook('HEAD 503 e 429', false); await seqHead([503]); await A.up.run(); const st503 = A.up.getState().status, np503 = clientPosts(A, rvd4.id);
 await seqHead([429]); await A.up.run(); const st429 = A.up.getState().status;
 ok('[REVISÃO] HEAD 503 e HEAD 429 antes do POST: falha transitória (status "error"), NENHUM POST/PATCH, sem erro definitivo', st503 === 'error' && st429 === 'error' && np503 === 0 && clientPosts(A, rvd4.id) === 0 && filePatches(A, rvd4.id) === 0 && !(await A.st.get('books', rvd4.id)).upErr);
