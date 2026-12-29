@@ -195,5 +195,13 @@ await seqHead([]); await A.up.run(); ok('[REVISÃO] passada a falha transitória
 const rvd5 = await newBook('HEAD 408', false); await seqHead([408]); await A.up.run();
 ok('[REVISÃO] HEAD 408: falha transitória; nada enviado nem gravado', A.up.getState().status === 'error' && clientPosts(A, rvd5.id) === 0 && !(await A.st.get('books', rvd5.id)).upErr && (await fp(rvd5.id)) === null); await seqHead([]); await A.up.run();
 ok('[REVISÃO] comportamento preservado: nenhum objeto foi sobrescrito em todo o bloco (cada objeto tem 1 POST aceito e sem x-upsert)', (await srv()).log.filter((l) => l.t === 'storage' && l.m === 'POST').every((l) => l.body.upsert !== 'true') && (await objs()).every((o) => o.size > 0));
+/* registro sem arquivo (ex.: restaurado de um backup sem PDFs): não é erro e sobe quando o PDF voltar */
+{ await post('/__rest/config', { limit: MAX_BYTES, reject_mime: false });
+  const nf = await addBook(A.st, { title: 'Sem arquivo' }); const keep = A.st.T.files.get(nf.id); A.st.T.files.delete(nf.id);
+  await A.eng.run(); await A.up.run();
+  const rec = await A.st.get('books', nf.id), item = (await A.up.items()).find((x) => x.id === nf.id);
+  ok('[SEM ARQUIVO] nenhum envio, nenhum erro definitivo, item explica o motivo', !rec.upErr && (await fp(nf.id)) === null && item.note === 'o PDF não está neste aparelho', JSON.stringify([rec.upErr, item]));
+  A.st.T.files.set(nf.id, keep); await A.up.run();
+  ok('[SEM ARQUIVO] com o PDF de volta, o envio acontece normalmente', (await fp(nf.id)) === `${A.uid}/${nf.id}.pdf`); }
 ok('[GERAL] nenhuma requisição DELETE; nenhum upsert; nenhum download (GET de objeto); capas não enviadas', [A, B, U].flatMap((d) => d.reqs).every((r) => r.m !== 'DELETE') && (await srv()).log.filter((l) => l.t === 'storage').every((l) => l.m !== 'GET' && l.body?.upsert !== 'true') && (await books()).every((b) => b.cover_path === null) && (await objs()).every((o) => o.name.endsWith('.pdf')));
 const bad2 = R.filter((x) => !x[1]); console.log(`\n${R.length - bad2.length}/${R.length} aprovados (servidor SIMULADO; nada disto foi executado contra o Supabase real)`); process.exit(bad2.length ? 1 : 0);
