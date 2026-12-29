@@ -34,6 +34,8 @@ with sync_playwright() as p:
             good = not new and old['deletedAt'] is None and old['sha256'] == (local_sha or want_sha) and old['page'] == 2 and s['files'] == before['files']
         elif want == 'novo':
             good = intact and len(new) == 1 and new[0]['deletedAt'] is None and new[0]['sha256'] == want_sha and new[0]['id'] != 'aaa' and s['files'][new[0]['id']]['blob'] == bs(data) and len(s['files']) == len(before['files']) + 1
+        elif want == 'anexa':
+            good = not new and old['deletedAt'] is None and old['sha256'] == local_sha and old['page'] == 2 and old['title'] == 'Antigo' and s['files']['aaa']['blob'] == bs(data)
         else: good = intact and not new and 'já está' in g.inner_text('#toast')
         ok(label, good and not errs)
         if not good: print('    ', g.inner_text('#toast'), {i: (b['deletedAt'], str(b['sha256'])[:8]) for i, b in s['books'].items()})
@@ -52,5 +54,6 @@ with sync_playwright() as p:
     case('ativo sem sha256, idêntico: informa que já está na biblioteca', A, 'duplicado', deleted=False)
     case('ativo sem sha256, conteúdo diferente: importa como novo', B, 'novo', deleted=False)
     case('ativo com sha256 válido, idêntico: já está na biblioteca', A, 'duplicado', deleted=False, local_sha=sha(A))
-    case('registro ativo sem arquivo com o mesmo sha256: mantém o comportamento (já está)', A, 'duplicado', deleted=False, local_sha=sha(A), stored=None)
+    case('registro ativo sem arquivo com o mesmo sha256: anexa o PDF ao registro', A, 'anexa', deleted=False, local_sha=sha(A), stored=None)
+    case('registro excluído sem arquivo com o mesmo sha256: anexa e reativa', A, 'anexa', local_sha=sha(A), stored=None)
 finish('IMPORTAÇÃO E REATIVAÇÃO')
