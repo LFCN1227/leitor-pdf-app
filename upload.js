@@ -82,7 +82,7 @@ export function createUploader(o) {
     const rec = await store.get('books', id); if (!rec || rec.deletedAt || !rec.remote || rec.cloudFile || rec.upErr || rec.syncHold) throw new Skip('não elegível');
     const uid = await currentUid(), path = uid + '/' + id + '.pdf';
     if (!UUID_LC.test(id)) throw new Fail('bad-id', 'Identificador do livro inválido para o armazenamento.');
-    const f = await store.get('files', id); if (!f || !f.blob) throw new Fail('no-local-file', 'O PDF não está salvo neste aparelho.');
+    const f = await store.get('files', id); if (!f || !f.blob) throw new Skip('o PDF não está neste aparelho');   // registro sem arquivo não é erro: envia quando ele voltar
     const blob = f.blob;
     if (!(blob.size > 0)) throw new Fail('empty', 'O arquivo está vazio.');
     if (blob.size > MAX_BYTES) throw new Fail('too-large', `O PDF tem ${mb(blob.size)} e o limite é 50 MB.`);
@@ -130,14 +130,15 @@ export function createUploader(o) {
 
   async function counts() {
     const books = (await store.all('books')).filter((b) => !b.deletedAt), c = { sent: 0, pending: 0, sending: 0, error: 0 };
-    for (const b of books) { if (b.cloudFile) c.sent++; else if (b.upErr) c.error++; else if (live.has(b.id)) c.sending++; else c.pending++; }
+    for (const b of books) { if (b.cloudFile) c.sent++; else if (b.upErr) c.error++; else if (live.has(b.id)) c.sending++; else if (await store.get('files', b.id)) c.pending++; }
     emit({ counts: c });
   }
   async function items() {
     const books = (await store.all('books')).filter((b) => !b.deletedAt);
+    const absent = new Set(); for (const b of books) if (!(await store.get('files', b.id))) absent.add(b.id);
     return books.map((b) => b.cloudFile ? { id: b.id, title: b.title, state: 'sent' } : b.upErr ? { id: b.id, title: b.title, state: 'error', code: b.upErr.code, msg: b.upErr.msg }
       : live.has(b.id) ? { id: b.id, title: b.title, state: 'sending', pct: live.get(b.id).pct }
-      : { id: b.id, title: b.title, state: 'pending', note: !b.remote ? 'aguardando a sincronização dos dados do livro' : b.syncHold ? 'livro só neste aparelho (duplicado ou com erro de sincronização)' : (attempts.get(b.id) ? 'nova tentativa em breve' : '') });
+      : { id: b.id, title: b.title, state: 'pending', note: absent.has(b.id) ? 'o PDF não está neste aparelho' : !b.remote ? 'aguardando a sincronização dos dados do livro' : b.syncHold ? 'livro só neste aparelho (duplicado ou com erro de sincronização)' : (attempts.get(b.id) ? 'nova tentativa em breve' : '') });
   }
 
   async function doRun() {
@@ -147,6 +148,7 @@ export function createUploader(o) {
       const books = (await store.all('books')).filter((b) => !b.deletedAt && b.remote && !b.cloudFile && !b.upErr && !b.syncHold).sort((a, b) => (b.last || 0) - (a.last || 0) || (b.added || 0) - (a.added || 0));
       for (const b of books) {
         if (ctl.signal.aborted) throw new Aborted();
+        if (!(await store.get('files', b.id))) continue;
         live.set(b.id, { pct: 0 }); emit({ current: { id: b.id, title: b.title, pct: 0 } }); await counts();
         try { await uploadOne(b.id); attempts.delete(b.id); }
         catch (e) {

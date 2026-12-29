@@ -100,8 +100,12 @@ async function write(db, { books, marks }, seen) {
   const t = db.transaction(['books', 'files', 'marks'], 'readwrite');
   const done = new Promise((ok, no) => { t.oncomplete = () => ok(); t.onabort = () => no(t.error || new Error('gravação cancelada')); });
   done.catch(() => {});
-  const S = t.objectStore('books'), F = t.objectStore('files'), M = t.objectStore('marks'); const count = { n: 0, u: 0, s: 0 };
+  const S = t.objectStore('books'), F = t.objectStore('files'), M = t.objectStore('marks'); const count = { n: 0, u: 0, m: 0 };
   try {
+    // livros que JÁ têm arquivo aqui, por sha256: evita duplicar quando o backup sem PDFs traz a mesma obra com outro id
+    const mine = new Map(), moved = new Map();
+    const withFile = new Set(await req(F.getAllKeys()));
+    for (const b of await req(S.getAll())) if (b.sha256 && !b.deletedAt && withFile.has(b.id)) mine.set(b.sha256, b.id);
     for (const { rec, blob } of books) {
       const ex = await req(S.get(rec.id));
       if (blob) {
@@ -120,11 +124,21 @@ async function write(db, { books, marks }, seen) {
         }
         S.put(next); if (!local) F.put({ id: rec.id, blob }); count.n++;
       } else if (ex) {
-        S.put({ ...ex, page: rec.page, pct: rec.pct, last: rec.last, progressAt: rec.progressAt, deletedAt: null, updatedAt: Math.max(ex.updatedAt || 0, rec.updatedAt), syncPending: 1 }); count.u++;
-      } else count.s++;
+        S.put({ ...ex, cover: ex.cover || rec.cover, page: rec.page, pct: rec.pct, last: rec.last, progressAt: rec.progressAt, deletedAt: null, updatedAt: Math.max(ex.updatedAt || 0, rec.updatedAt), syncPending: 1 }); count.u++;
+      } else if (rec.sha256 && mine.has(rec.sha256)) {   // mesma obra já salva: leva progresso (se mais novo), capa e marcadores
+        const twin = await req(S.get(mine.get(rec.sha256)));
+        const newer = rec.progressAt > (twin.progressAt || 0);
+        const progress = newer ? { page: rec.page, pct: rec.pct, last: rec.last, progressAt: rec.progressAt, updatedAt: Math.max(twin.updatedAt || 0, rec.updatedAt), syncPending: 1 } : {};
+        S.put({ ...twin, ...progress, cover: twin.cover || rec.cover }); moved.set(rec.id, twin.id); count.u++;
+      } else {   // o registro existe mesmo sem arquivo: a disponibilidade é dada apenas por 'files'
+        const orphan = (await req(F.getKey(rec.id))) !== undefined;   // arquivo sem registro: não herda um hash não conferido
+        S.put({ ...rec, sha256: orphan ? null : rec.sha256, remote: null }); count.n++; if (!orphan) count.m++;
+      }
     }
-    for (const m of marks) {
+    for (const mark of marks) {
+      const m = moved.has(mark.bookId) ? { ...mark, bookId: moved.get(mark.bookId) } : mark;
       if (!(await req(S.getKey(m.bookId)))) continue;
+      if (moved.has(mark.bookId) && (await req(M.index('bookId').getAll(m.bookId))).some((v) => v.page === m.page && v.id !== m.id && !v.deletedAt)) continue;
       const ex = await req(M.get(m.id));
       if (ex && (ex.bookId !== m.bookId || ex.page !== m.page)) continue;   // nunca reaproveita o id de um marcador para outro
       M.put({ ...m, remote: (ex && ex.remote) || null, ...(ex && ex.syncHold ? { syncHold: ex.syncHold } : {}) });
