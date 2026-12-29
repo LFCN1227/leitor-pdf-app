@@ -35,7 +35,7 @@ def create_app(api_key, site_url, allowed):
         return (u, None) if u else (None, err(403, 'user_not_found', 'User from sub claim in JWT does not exist'))
     @app.after_request
     def cors(r):
-        r.headers['Access-Control-Allow-Origin'] = '*'; r.headers['Access-Control-Allow-Headers'] = 'apikey, authorization, content-type, x-client-info, prefer, accept'
+        r.headers['Access-Control-Allow-Origin'] = '*'; r.headers['Access-Control-Allow-Headers'] = 'apikey, authorization, content-type, x-client-info, prefer, accept, x-upsert, cache-control'
         r.headers['Access-Control-Allow-Methods'] = 'GET,POST,PUT,PATCH,OPTIONS'; return r
     @app.before_request
     def pre():

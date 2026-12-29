@@ -2,6 +2,7 @@
 """Testes de INTERFACE (Playwright/Chromium) contra o Supabase SIMULADO (mock_gotrue.py). NÃO usam o Supabase real.
 O app é servido sob o subcaminho /leitor-pdf-app/ (simula GitHub Pages de projeto; NÃO é HTTPS nem github.io).
 Requer: pip install playwright flask reportlab && playwright install chromium"""
+import re
 import base64, json, os, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -46,7 +47,7 @@ def logcount(path): return len([x for x in get('/__log') if x['p'] == path])
 def fresh(**cfg): ctl('/__reset', {'confirm_email': True, **cfg})
 
 sp(os.path.join(HERE, 'mock_gotrue.py'), '--port', '9100', '--key', KEY, '--site-url', BASE)
-for port, extra in ((8200, []), (8201, ['--no-config']), (8202, ['--key', SVC])):
+for port, extra in ((8200, []), (8201, ['--empty-config']), (8202, ['--key', SVC])):
     sp(os.path.join(HERE, 'static_site.py'), '--root', ROOT, '--port', str(port), '--key', KEY, *extra)
 for u in (MOCK + '/__log', BASE, 'http://localhost:8201/leitor-pdf-app/', 'http://localhost:8202/leitor-pdf-app/'): wait(u)
 ctl('/__reset')   # estado limpo (inclusive o log de requisições)
@@ -84,7 +85,7 @@ def main():
       pg.keyboard.press('Escape'); pg.goto(get('/__outbox')[-1]['link']); pg.wait_for_selector('#authDlg[open]'); wait_state(pg, 'authenticated')
       ok('[T1] link de confirmação do e-mail: volta ao app (subcaminho) conectado, com aviso "E-mail confirmado"', 'E-mail confirmado' in msg(pg) and EM in pg.inner_text('#authBody') and pg.url.startswith(BASE))
       ok('[SEG] tokens NÃO ficam na URL/histórico depois do redirect (#access_token removido)', 'access_token' not in pg.url and '#' not in pg.url.split('leitor-pdf-app/')[-1], pg.url)
-      pg.screenshot(path=f'{SHOTS}/3_conectado_mobile.png'); ok('[T6] tela de conta conectada informa que a sincronização ainda NÃO existe (dados só neste aparelho)', 'apenas neste aparelho' in pg.inner_text('#authBody'))
+      pg.screenshot(path=f'{SHOTS}/3_conectado_mobile.png'); ok('[T6] tela de conta conectada informa onde ficam os PDFs (no aparelho, com cópia privada na conta)', all(t in pg.inner_text('#authBody') for t in ('continuam salvos neste aparelho', 'cópia privada é enviada')))
       # --- logout ---
       key = [k for k in storage(pg) if k.startswith('sb-') and k.endswith('-auth-token')][0]; old_tok = json.loads(storage(pg)[key])['access_token']; logout(pg)
       for _ in range(20):
@@ -151,8 +152,10 @@ def main():
       pg.keyboard.press('Escape'); pg.set_input_files('#file', PDF); pg.wait_for_selector('.card'); pg.locator('.card').click(); pg.wait_for_function("document.querySelector('#info').textContent.startsWith('1/6')"); time.sleep(.4)
       ok('[T11] com o Supabase fora do ar o leitor continua lendo PDFs', pg.evaluate(NONBLANK)); pg.evaluate('history.back()'); ctx.unroute('**/auth/v1/**')
       # ===== [T12] SW/subcaminho: cache próprio e módulos de auth offline =====
-      pg.evaluate('navigator.serviceWorker.ready'); time.sleep(1.2); keys = pg.evaluate('caches.keys()'); files = pg.evaluate("caches.open('leitor-pdf-app-v5').then(c=>c.keys()).then(k=>k.map(r=>new URL(r.url).pathname))")
-      ok('[T12] SW (subcaminho): cache leitor-pdf-app-v5 contém config.js, auth.js e auth-ui.js', all(f'/leitor-pdf-app/{n}' in files for n in ('config.js', 'auth.js', 'auth-ui.js')), str(files))
+      pg.evaluate('navigator.serviceWorker.ready'); time.sleep(1.2); keys = pg.evaluate('caches.keys()')
+      cache = 'leitor-pdf-app-' + re.search(r"PREFIX\+'(v\d+)'", open(os.path.join(ROOT, 'sw.js')).read()).group(1)   # versão lida do sw.js
+      files = pg.evaluate("n=>caches.open(n).then(c=>c.keys()).then(k=>k.map(r=>new URL(r.url).pathname))", cache)
+      ok(f'[T12] SW (subcaminho): cache {cache} contém config.js, auth.js, auth-ui.js e backup.js', cache in keys and all(f'/leitor-pdf-app/{n}' in files for n in ('config.js', 'auth.js', 'auth-ui.js', 'backup.js')))
       ok('[T12] SW não interceptou as chamadas ao Supabase (outra origem): nenhuma resposta de /auth/v1 no cache', not any('/auth/v1' in f for f in files))
       ctx.set_offline(True); pg.reload(); pg.wait_for_selector('#list'); wait_state(pg, 'signedOut'); open_dlg(pg); ok('[T11/T12] offline total: app e módulos de conta carregam do cache; botão de conta funciona (desconectado)', pg.is_visible('#fIn')); ctx.set_offline(False); ctx.close()
       # ===== sessão guardada + offline total =====
