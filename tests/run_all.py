@@ -11,7 +11,7 @@ for f in sorted(glob.glob('*.js')):
         if subprocess.run(['node', '--check', '--input-type=module'], stdin=src).returncode: fails.append('sintaxe ' + f)
 print('sintaxe verificada:', len(glob.glob('*.js')), 'arquivos')
 run('backup: validação', ['node', 'tests/backup/unit.mjs'])
-for s in ('tests/backup/e2e.py', 'tests/backup/integridade.py', 'tests/reader/e2e.py', 'tests/reader/reimport.py', 'tests/auth/run_all.py', 'tests/sync/run_all.py'): run(s, [sys.executable, s])
+for s in ('tests/backup/e2e.py', 'tests/backup/integridade.py', 'tests/backup/sem_pdf.py', 'tests/reader/e2e.py', 'tests/reader/reimport.py', 'tests/auth/run_all.py', 'tests/sync/run_all.py'): run(s, [sys.executable, s])
 run('supabase: lint estático do SQL', [sys.executable, 'supabase/tools/lint_sql.py'])
 run('supabase: modelo dos triggers', [sys.executable, 'supabase/tools/model_triggers.py'])
 run('segredos', [sys.executable, 'tests/auth/check_no_secrets.py'])
