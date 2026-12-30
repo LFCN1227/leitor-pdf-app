@@ -203,5 +203,10 @@ ok('[REVISÃO] comportamento preservado: nenhum objeto foi sobrescrito em todo o
   ok('[SEM ARQUIVO] nenhum envio, nenhum erro definitivo, item explica o motivo', !rec.upErr && (await fp(nf.id)) === null && item.note === 'o PDF não está neste aparelho', JSON.stringify([rec.upErr, item]));
   A.st.T.files.set(nf.id, keep); await A.up.run();
   ok('[SEM ARQUIVO] com o PDF de volta, o envio acontece normalmente', (await fp(nf.id)) === `${A.uid}/${nf.id}.pdf`); }
+/* HQ nunca entra no envio de PDFs, mesmo no pior caso (registro marcado como já sincronizado e com arquivo) */
+{ const hq = await addBook(A.st, { title: 'HQ' }); await A.st.mutate('books', hq.id, (b) => { b.format = 'cbz'; b.pageOrder = 1; b.remote = { p: {}, m: {}, d: {} }; });
+  const antes = posts(A), nReqs = A.reqs.length; await A.up.run(); const rec = await A.st.get('books', hq.id);
+  ok('[HQ] nenhum byte enviado, nenhuma consulta e nenhum erro gravado', posts(A) === antes && !A.reqs.slice(nReqs).some((r) => r.u.includes(hq.id)) && !rec.upErr && !rec.cloudFile);
+  ok('[HQ] não aparece na lista nem nas contagens de PDFs', !(await A.up.items()).some((i) => i.id === hq.id)); }
 ok('[GERAL] nenhuma requisição DELETE; nenhum upsert; nenhum download (GET de objeto); capas não enviadas', [A, B, U].flatMap((d) => d.reqs).every((r) => r.m !== 'DELETE') && (await srv()).log.filter((l) => l.t === 'storage').every((l) => l.m !== 'GET' && l.body?.upsert !== 'true') && (await books()).every((b) => b.cover_path === null) && (await objs()).every((o) => o.name.endsWith('.pdf')));
 const bad2 = R.filter((x) => !x[1]); console.log(`\n${R.length - bad2.length}/${R.length} aprovados (servidor SIMULADO; nada disto foi executado contra o Supabase real)`); process.exit(bad2.length ? 1 : 0);

@@ -190,4 +190,21 @@ const dev2 = await device(E1, PW, { store: A.st }); await dev2.eng.run(); ok('[1
 const patches = [A, Bd, C, U2, swap, dev2].flatMap((d) => d.reqs.filter((r) => r.m === 'PATCH' && r.b));
 ok('[CONTRATO] nenhuma escrita de página/título/exclusão foi enviada sem base_revs (PT428 nunca ocorreu por bug do cliente)', patches.filter((r) => /rest\/v1\/books/.test(r.u) && (r.b.page !== undefined || r.b.title !== undefined || 'deleted_at' in r.b)).every((r) => r.b.base_revs) && patches.filter((r) => /rest\/v1\/marks/.test(r.u)).every((r) => r.b.base_rev !== undefined));
 ok('[CONTRATO] nenhuma requisição DELETE e nenhuma chamada fora de /rest/v1/books|marks', [A, Bd, C, U2].flatMap((d) => d.reqs).every((r) => r.m !== 'DELETE' && /\/rest\/v1\/(books|marks)/.test(r.u)));
+
+// --- [FORMATO] HQ e formatos desconhecidos nunca viram PDF na nuvem ---
+{ await reg('formato@example.com', PW); const D = await device('formato@example.com', PW);
+  const pdfB = mkBook(), cbz = mkBook({ name: 'hq.cbz', format: 'cbz', pageOrder: 1, page: 7, progressAt: 5 }), estranho = mkBook({ format: 'epub' }), explicito = mkBook({ format: 'pdf' });
+  for (const b of [pdfB, cbz, estranho, explicito]) await D.st.put('books', b);
+  await D.st.put('marks', mkMark(cbz.id, 7)); await D.st.put('marks', mkMark(estranho.id, 2)); await D.st.put('marks', mkMark(pdfB.id, 3));
+  await D.eng.run(); const s1 = await srv(), ids = s1.books.map((b) => b.id);
+  ok('[FORMATO] PDFs (sem format e com format pdf) sobem; HQ e formato desconhecido não', ids.includes(pdfB.id) && ids.includes(explicito.id) && !ids.includes(cbz.id) && !ids.includes(estranho.id));
+  ok('[FORMATO] marcadores de HQ e de formato desconhecido não sobem; o de PDF sobe', s1.marks.some((m) => m.book_id === pdfB.id) && !s1.marks.some((m) => m.book_id === cbz.id || m.book_id === estranho.id));
+  ok('[FORMATO] nada de HQ fica contado como pendente ou retido', D.eng.getState().pending === 0 && D.eng.getState().held === 0, JSON.stringify(D.eng.getState()));
+  const local = structuredClone(D.st.T.books.get(cbz.id));
+  ok('[FORMATO] HQ local permanece intacta após a rodada', local.page === 7 && local.format === 'cbz' && !local.remote && !local.syncHold);
+  let recusou = false; try { bookRow(cbz); } catch { recusou = true; } ok('[FORMATO] bookRow recusa converter HQ em linha da nuvem', recusou && !('format' in bookRow(explicito)));
+  // linha na nuvem com o mesmo id de uma HQ local (enviada por um app antigo): não sobrescreve a HQ
+  await D.st.mutate('books', pdfB.id, (b) => { b.format = 'cbz'; b.pageOrder = 1; b.page = 9; delete b.remote; }); await D.st.setMeta('cursor', null); await D.eng.run();
+  const k = D.st.T.books.get(pdfB.id); ok('[FORMATO] dados da nuvem nunca são aplicados sobre uma HQ', k.page === 9 && !k.remote && k.format === 'cbz'); }
+
 const bad = R.filter((x) => !x[1]); console.log(`\n${R.length - bad.length}/${R.length} aprovados (servidor SIMULADO; nada disto foi executado contra o Supabase real)`); process.exit(bad.length ? 1 : 0);
