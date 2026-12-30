@@ -16,7 +16,7 @@ ok('sem a lista de marcadores', accepts('{"v":2,"books":[]}'));
 ok('título longo e vazio são aceitos', accepts(file([book({ title: 'x'.repeat(2000) }), book({ id: 'b', title: '' })])));
 for (const [nome, s] of [
   ['JSON truncado', file().slice(0, -5)], ['não é JSON', '<html>'], ['null', 'null'], ['lista na raiz', '[]'], ['sem books', '{"v":2}'], ['books não é lista', '{"v":2,"books":{}}'], ['books como texto', '{"v":2,"books":"abc"}'],
-  ['versão desconhecida', file(undefined, undefined, { v: 3 })], ['propriedade extra na raiz', file(undefined, undefined, { extra: 1 })], ['livro nulo', file([null])], ['marcador não é objeto', file(undefined, [7])],
+  ['versão desconhecida', file(undefined, undefined, { v: 4 })], ['propriedade extra na raiz', file(undefined, undefined, { extra: 1 })], ['livro nulo', file([null])], ['marcador não é objeto', file(undefined, [7])],
   ['propriedade extra no livro', file([book({ onload: 'x' })])], ['__proto__ no livro', '{"v":2,"books":[{"__proto__":{"a":1},"id":"a","title":"t","pages":1}]}'], ['propriedade extra no marcador', file(undefined, [mark({ html: 'x' })])],
   ['id com aspas', file([book({ id: 'a"><img>' })])], ['id numérico', file([book({ id: 5 })])], ['bookId malicioso', file(undefined, [mark({ bookId: '"><x>' })])], ['id repetido', file([book(), book()])], ['marcador repetido', file(undefined, [mark(), mark()])],
   ['pages com HTML', file([book({ pages: '<img src=x onerror=alert(1)>' })])], ['page com HTML', file([book({ page: '<b>' })])], ['pct com HTML', file([book({ pct: '1%"><x>' })])], ['pct acima de 100', file([book({ pct: 101 })])], ['page zero', file([book({ page: 0 })])], ['page decimal', file([book({ page: 1.5 })])], ['mark.page com HTML', file(undefined, [mark({ page: '<svg>' })])],
