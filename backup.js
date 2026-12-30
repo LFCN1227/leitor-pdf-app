@@ -1,7 +1,8 @@
 // backup.js — validação e restauração de backups. O arquivo importado é SEMPRE entrada não confiável.
 // Ordem: (1) valida a estrutura inteira; (2) decodifica capas e PDFs; (3) grava TUDO numa única transação.
 // Qualquer problema em (1) ou (2) não toca no banco; qualquer falha em (3) desfaz tudo.
-// Formatos aceitos: v1 (primeira versão) e v2 (atual). O formato exportado não mudou.
+// Versões aceitas: v1 (primeira), v2 (só PDFs) e v3 (com HQs: registros com format/pageOrder e SEM arquivo).
+import { formatOf, isPdf, CBZ, PAGE_ORDER } from './formats.js';
 export class BackupError extends Error { constructor(m) { super(m); this.name = 'BackupError'; } }
 
 const MAX_BOOKS = 10000, MAX_MARKS = 100000, MAX_TEXT = 10000, MAX_TIME = 8.64e15;
@@ -19,16 +20,26 @@ const dataUrl = (v, w, mime) => (typeof v === 'string' && new RegExp(`^data:${mi
 const opt = (v, check, w, fallback) => (none(v) ? fallback : check(v, w));
 
 // remote/syncHold/cloudFile/upErr: estado local de outro aparelho (alguns backups antigos o trazem). Aceito e DESCARTADO.
-const BOOK_KEYS = ['id', 'name', 'size', 'title', 'pages', 'page', 'pct', 'last', 'added', 'cover', 'file', 'sha256', 'updatedAt', 'progressAt', 'deletedAt', 'syncPending', 'remote', 'syncHold', 'cloudFile', 'upErr'];
+const BOOK_KEYS = ['id', 'name', 'size', 'title', 'pages', 'page', 'pct', 'last', 'added', 'cover', 'file', 'sha256', 'updatedAt', 'progressAt', 'deletedAt', 'syncPending', 'remote', 'syncHold', 'cloudFile', 'upErr', 'format', 'pageOrder'];
 const MARK_KEYS = ['id', 'bookId', 'page', 'created', 'updatedAt', 'deletedAt', 'syncPending', 'remote', 'syncHold'];
 
-function cleanBook(b, i) {
+// Sem `format` = PDF. HQ só em v3, com a regra de ordem conhecida e sem arquivo embutido. Qualquer outro valor é rejeitado.
+function cleanFormat(b, v, w) {
+  if (none(b.format) || b.format === 'pdf') { if (!none(b.pageOrder)) fail(w, 'pageOrder só vale para HQ'); return {}; }
+  if (b.format !== CBZ) fail(w, 'formato desconhecido');
+  if (v !== 3) fail(w, 'HQ em um backup de versão anterior');
+  if (b.pageOrder !== PAGE_ORDER) fail(w, 'ordem de páginas não suportada');
+  if (!none(b.file)) fail(w, 'arquivo de HQ embutido não é aceito');
+  return { format: CBZ, pageOrder: PAGE_ORDER };
+}
+function cleanBook(b, i, v) {
   const w = `livro ${i + 1}`; if (!isObj(b)) fail(w, 'estrutura'); onlyKeys(b, BOOK_KEYS, w);
+  const format = cleanFormat(b, v, w);
   opt(b.deletedAt, time, w); opt(b.syncPending, (v) => int(v, w, 0, 1), w);
   const last = opt(b.last, time, w, 0), added = opt(b.added, time, w, Date.now());
   const rec = { id: id(b.id, w), title: text(b.title, w), pages: int(b.pages, w, 0), page: opt(b.page, (v) => int(v, w, 1), w, 1), pct: opt(b.pct, (v) => int(v, w, 0, 100), w, 0),
     last, added, updatedAt: opt(b.updatedAt, time, w, Math.max(last, added)), progressAt: opt(b.progressAt, time, w, last),
-    deletedAt: null, sha256: opt(b.sha256, hash, w, null), syncPending: 1 };
+    deletedAt: null, sha256: opt(b.sha256, hash, w, null), syncPending: 1, ...format };
   if (!none(b.name)) rec.name = text(b.name, w);
   if (!none(b.size)) rec.size = int(b.size, w, 0);
   return { rec, cover: opt(b.cover, (v) => dataUrl(v, w, 'image/(jpeg|png|webp)'), w, null), file: opt(b.file, (v) => dataUrl(v, w, '[\\w.+/-]*'), w, null) };
@@ -44,10 +55,10 @@ const unique = (list, what) => { if (new Set(list).size !== list.length) fail(wh
 export function parseBackup(source) {
   let j; try { j = JSON.parse(source); } catch { throw new BackupError('arquivo inválido (não é um JSON completo)'); }
   if (!isObj(j)) fail('arquivo', 'estrutura'); onlyKeys(j, ['v', 'books', 'marks'], 'arquivo');
-  if (j.v !== 1 && j.v !== 2) fail('arquivo', 'versão de backup não suportada');
+  if (j.v !== 1 && j.v !== 2 && j.v !== 3) fail('arquivo', 'versão de backup não suportada');
   if (!Array.isArray(j.books) || j.books.length > MAX_BOOKS) fail('arquivo', 'lista de livros');
   const marks = j.marks ?? []; if (!Array.isArray(marks) || marks.length > MAX_MARKS) fail('arquivo', 'lista de marcadores');
-  const out = { books: j.books.map(cleanBook), marks: marks.map(cleanMark) };
+  const out = { books: j.books.map((b, i) => cleanBook(b, i, j.v)), marks: marks.map(cleanMark) };
   unique(out.books.map((b) => b.rec.id), 'livros'); unique(out.marks.map((m) => m.id), 'marcadores');
   return out;
 }
@@ -100,14 +111,15 @@ async function write(db, { books, marks }, seen) {
   const t = db.transaction(['books', 'files', 'marks'], 'readwrite');
   const done = new Promise((ok, no) => { t.oncomplete = () => ok(); t.onabort = () => no(t.error || new Error('gravação cancelada')); });
   done.catch(() => {});
-  const S = t.objectStore('books'), F = t.objectStore('files'), M = t.objectStore('marks'); const count = { n: 0, u: 0, m: 0 };
+  const S = t.objectStore('books'), F = t.objectStore('files'), M = t.objectStore('marks'); const count = { n: 0, u: 0, m: 0, h: 0 };
   try {
     // livros que JÁ têm arquivo aqui, por sha256: evita duplicar quando o backup sem PDFs traz a mesma obra com outro id
     const mine = new Map(), moved = new Map();
     const withFile = new Set(await req(F.getAllKeys()));
-    for (const b of await req(S.getAll())) if (b.sha256 && !b.deletedAt && withFile.has(b.id)) mine.set(b.sha256, b.id);
+    for (const b of await req(S.getAll())) if (b.sha256 && !b.deletedAt && withFile.has(b.id)) mine.set(formatOf(b) + ':' + b.sha256, b.id);
     for (const { rec, blob } of books) {
       const ex = await req(S.get(rec.id));
+      if (ex && formatOf(ex) !== formatOf(rec)) fail('livro', 'o formato é diferente do já salvo com o mesmo identificador');
       if (blob) {
         const local = await req(F.get(rec.id)), checked = seen.get(rec.id);
         // reconfere dentro da transação: o arquivo não pode ter surgido, sumido ou mudado desde a comparação
@@ -125,14 +137,14 @@ async function write(db, { books, marks }, seen) {
         S.put(next); if (!local) F.put({ id: rec.id, blob }); count.n++;
       } else if (ex) {
         S.put({ ...ex, cover: ex.cover || rec.cover, page: rec.page, pct: rec.pct, last: rec.last, progressAt: rec.progressAt, deletedAt: null, updatedAt: Math.max(ex.updatedAt || 0, rec.updatedAt), syncPending: 1 }); count.u++;
-      } else if (rec.sha256 && mine.has(rec.sha256)) {   // mesma obra já salva: leva progresso (se mais novo), capa e marcadores
-        const twin = await req(S.get(mine.get(rec.sha256)));
+      } else if (rec.sha256 && mine.has(formatOf(rec) + ':' + rec.sha256)) {   // mesma obra já salva: leva progresso (se mais novo), capa e marcadores
+        const twin = await req(S.get(mine.get(formatOf(rec) + ':' + rec.sha256)));
         const newer = rec.progressAt > (twin.progressAt || 0);
         const progress = newer ? { page: rec.page, pct: rec.pct, last: rec.last, progressAt: rec.progressAt, updatedAt: Math.max(twin.updatedAt || 0, rec.updatedAt), syncPending: 1 } : {};
         S.put({ ...twin, ...progress, cover: twin.cover || rec.cover }); moved.set(rec.id, twin.id); count.u++;
       } else {   // o registro existe mesmo sem arquivo: a disponibilidade é dada apenas por 'files'
         const orphan = (await req(F.getKey(rec.id))) !== undefined;   // arquivo sem registro: não herda um hash não conferido
-        S.put({ ...rec, sha256: orphan ? null : rec.sha256, remote: null }); count.n++; if (!orphan) count.m++;
+        S.put({ ...rec, sha256: orphan ? null : rec.sha256, remote: null }); count.n++; if (!orphan) count[isPdf(rec) ? 'm' : 'h']++;
       }
     }
     for (const mark of marks) {

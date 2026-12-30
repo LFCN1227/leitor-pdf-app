@@ -10,6 +10,8 @@
 //    em silêncio; fica na lista de conflitos até o usuário escolher. O relógio do aparelho nunca decide quem vence.
 //  * Uma requisição de escrita por registro; resposta ok => grava as revisões devolvidas.
 
+import { canCloud } from './formats.js';
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const OVERLAP_MS = 120000;      // pull relê os últimos 2 min (aplicação é idempotente por revisão)
 export const LAST_PUSH_MS = 600000;    // "último acesso" (informativo) só é enviado sozinho a cada 10 min
@@ -23,6 +25,7 @@ const eqP = (a, b) => a.page === b.page && a.pct === b.pct;
 
 /* ------------------------------------------------------------------ conversões local <-> nuvem */
 export function bookRow(b) {
+  if (!canCloud(b)) throw new Error('formato não sincronizado');   // a tabela não tem coluna de formato: nunca subir como PDF
   return { id: b.id, title: clip(b.title || b.name || 'Sem título') || 'Sem título', name: b.name ? clip(b.name) : null,
     size_bytes: Number.isFinite(+b.size) && +b.size >= 0 ? Math.trunc(+b.size) : null, pages: Math.max(0, Math.trunc(+b.pages || 0)),
     page: pg(b), pct: pc(b), sha256: b.sha256 || null, added_at: iso(b.added || Date.now()), last_opened_at: b.last ? iso(b.last) : null,
@@ -99,7 +102,7 @@ export function markDirty(rec) { if (!rec.remote) return !rec.deletedAt; return 
 export function computeHolds(books) {
   const holds = new Map(), by = new Map();
   for (const b of books) {
-    if (b.deletedAt && !b.remote) continue;
+    if (!canCloud(b) || (b.deletedAt && !b.remote)) continue;
     if (!UUID.test(String(b.id))) { holds.set(b.id, 'bad-id'); continue; }
     if (!b.sha256 && !b.remote) { holds.set(b.id, 'no-hash'); continue; }
     if (b.sha256) { if (!by.has(b.sha256)) by.set(b.sha256, []); by.get(b.sha256).push(b); }
@@ -171,7 +174,8 @@ export function createSync(o) {
     else if (i >= 0) { l.splice(i, 1); await store.setMeta('cloud-only', l); }
   }
   async function counts() {
-    const books = await store.all('books'), marks = await store.all('marks'), holds = computeHolds(books);
+    const every = await store.all('books'), books = every.filter(canCloud), holds = computeHolds(books);
+    const localOnly = new Set(every.filter((b) => !canCloud(b)).map((b) => b.id)), marks = (await store.all('marks')).filter((m) => !localOnly.has(m.bookId));
     const held = books.filter((b) => b.syncHold || holds.has(b.id)).length;
     const pending = books.filter((b) => !b.syncHold && !holds.has(b.id) && bookDirty(b)).length + marks.filter((m) => !m.syncHold && markDirty(m)).length;
     emit({ pending, held, conflicts: (await openConflicts()).length, cloudOnly: (await metaList('cloud-only')).length });
@@ -188,11 +192,12 @@ export function createSync(o) {
     const local = await store.get('books', R.id);
     if (!local) { await cloudOnly('set', R); return; }   // PDF não está neste aparelho (download é a Etapa 4): só registra
     await cloudOnly('del', R.id);
+    if (!canCloud(local)) return;   // nunca aplica dados da nuvem sobre uma HQ
     const plan = await store.mutate('books', R.id, (rec) => { const p = planBook(rec, R, now()); applyBook(rec, p); return p; });
     if (plan) await putConflicts(R.id, plan, { bookId: R.id, title: local.title });
   }
   async function applyRemoteMark(R) {
-    const book = await store.get('books', R.book_id); if (!book) return;   // livro só na nuvem: marcadores ficam para a Etapa 4
+    const book = await store.get('books', R.book_id); if (!book || !canCloud(book)) return;   // livro só na nuvem: marcadores ficam para a Etapa 4
     const local = await store.get('marks', R.id);
     if (!local) {
       if (R.deleted_at) return;
@@ -255,14 +260,14 @@ export function createSync(o) {
   }
   async function pushBook(id) {
     for (let i = 0; i < 4; i++) {
-      const rec = await store.get('books', id); if (!rec) return;
+      const rec = await store.get('books', id); if (!rec || !canCloud(rec)) return;
       let r;
       if (!rec.remote) { if (rec.deletedAt) { await store.mutate('books', id, (b) => { b.syncPending = 0; }); return; } r = await insertBook(rec); if (r === 'ok' || r === 'hold') return; }
       else { r = await patchBook(rec); if (r !== 'retry') return; }
     }
   }
   async function pushBooks() {
-    const books = await store.all('books'), holds = computeHolds(books);
+    const books = (await store.all('books')).filter(canCloud), holds = computeHolds(books);
     for (const b of books) {
       const h = holds.get(b.id) || null;
       if (h !== null && b.syncHold !== h) await hold(b.id, h);
@@ -307,7 +312,7 @@ export function createSync(o) {
   }
   async function pushMarks() {
     const marks = await store.all('marks'), books = new Map((await store.all('books')).map((b) => [b.id, b])), skip = new Set((await openConflicts()).filter((c) => c.kind === 'mark').map((c) => c.id));
-    const todo = marks.filter((m) => !m.syncHold && !skip.has(m.id)).sort((a, b) => (a.remote ? 0 : 1) - (b.remote ? 0 : 1));   // exclusões/reativações antes dos inserts
+    const todo = marks.filter((m) => !m.syncHold && !skip.has(m.id) && (!books.has(m.bookId) || canCloud(books.get(m.bookId)))).sort((a, b) => (a.remote ? 0 : 1) - (b.remote ? 0 : 1));   // exclusões/reativações antes dos inserts
     for (const m0 of todo) {
       for (let i = 0; i < 3; i++) {
         const m = await store.get('marks', m0.id); if (!m) break;

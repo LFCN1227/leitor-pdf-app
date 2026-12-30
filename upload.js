@@ -8,6 +8,7 @@
 // conta (snapshot `remote` + dono da biblioteca = usuário atual + linha visível por RLS); (5) falha de rede/servidor não perde nada e
 // é repetida depois; falha definitiva (arquivo inválido, grande demais, sem autorização) fica registrada em `upErr` até o usuário pedir.
 import { NetError } from './sync.js';
+import { canCloud } from './formats.js';
 
 export const MAX_BYTES = 52428800;   // 50 MiB = file_size_limit do bucket
 const UUID_LC = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;   // a policy de INSERT exige hex minúsculo
@@ -79,7 +80,7 @@ export function createUploader(o) {
   const confirm = (id, path, size) => store.mutate('books', id, (b) => { b.cloudFile = { path, at: now(), size }; delete b.upErr; });
 
   async function uploadOne(id) {
-    const rec = await store.get('books', id); if (!rec || rec.deletedAt || !rec.remote || rec.cloudFile || rec.upErr || rec.syncHold) throw new Skip('não elegível');
+    const rec = await store.get('books', id); if (!rec || !canCloud(rec) || rec.deletedAt || !rec.remote || rec.cloudFile || rec.upErr || rec.syncHold) throw new Skip('não elegível');
     const uid = await currentUid(), path = uid + '/' + id + '.pdf';
     if (!UUID_LC.test(id)) throw new Fail('bad-id', 'Identificador do livro inválido para o armazenamento.');
     const f = await store.get('files', id); if (!f || !f.blob) throw new Skip('o PDF não está neste aparelho');   // registro sem arquivo não é erro: envia quando ele voltar
@@ -129,12 +130,12 @@ export function createUploader(o) {
   }
 
   async function counts() {
-    const books = (await store.all('books')).filter((b) => !b.deletedAt), c = { sent: 0, pending: 0, sending: 0, error: 0 };
+    const books = (await store.all('books')).filter((b) => !b.deletedAt && canCloud(b)), c = { sent: 0, pending: 0, sending: 0, error: 0 };
     for (const b of books) { if (b.cloudFile) c.sent++; else if (b.upErr) c.error++; else if (live.has(b.id)) c.sending++; else if (await store.get('files', b.id)) c.pending++; }
     emit({ counts: c });
   }
   async function items() {
-    const books = (await store.all('books')).filter((b) => !b.deletedAt);
+    const books = (await store.all('books')).filter((b) => !b.deletedAt && canCloud(b));
     const absent = new Set(); for (const b of books) if (!(await store.get('files', b.id))) absent.add(b.id);
     return books.map((b) => b.cloudFile ? { id: b.id, title: b.title, state: 'sent' } : b.upErr ? { id: b.id, title: b.title, state: 'error', code: b.upErr.code, msg: b.upErr.msg }
       : live.has(b.id) ? { id: b.id, title: b.title, state: 'sending', pct: live.get(b.id).pct }
@@ -145,7 +146,7 @@ export function createUploader(o) {
     ctl = new AbortController(); emit({ status: 'running', lastError: null, current: null });
     try {
       st.auto = (await store.getMeta('upload-auto')) !== false;
-      const books = (await store.all('books')).filter((b) => !b.deletedAt && b.remote && !b.cloudFile && !b.upErr && !b.syncHold).sort((a, b) => (b.last || 0) - (a.last || 0) || (b.added || 0) - (a.added || 0));
+      const books = (await store.all('books')).filter((b) => !b.deletedAt && canCloud(b) && b.remote && !b.cloudFile && !b.upErr && !b.syncHold).sort((a, b) => (b.last || 0) - (a.last || 0) || (b.added || 0) - (a.added || 0));
       for (const b of books) {
         if (ctl.signal.aborted) throw new Aborted();
         if (!(await store.get('files', b.id))) continue;

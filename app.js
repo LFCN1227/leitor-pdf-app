@@ -1,5 +1,7 @@
 import * as pdfjs from './vendor/pdf.min.js';
 import {restoreBackup,sameBytes} from './backup.js';
+import {isPdf,isSupported,formatOf,openBlock,cardNote,missingNote,PAGE_ORDER} from './formats.js';
+import {createProgress} from './progress.js';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.min.js',import.meta.url).href;
 const $=s=>document.querySelector(s),uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(16).slice(2);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -25,11 +27,12 @@ const tx=(s,m,f)=>new Promise((ok,no)=>{const t=db.transaction(s,m);let r;try{r=
 const all=s=>tx(s,'readonly',t=>t.objectStore(s).getAll()),get=(s,k)=>tx(s,'readonly',t=>t.objectStore(s).get(k)),put=(s,v)=>tx(s,'readwrite',t=>t.objectStore(s).put(v)),del=(s,k)=>tx(s,'readwrite',t=>t.objectStore(s).delete(k));
 const mut=(s,id,fn)=>tx(s,'readwrite',t=>{const o=t.objectStore(s);o.get(id).onsuccess=e=>{const v=e.target.result;if(v){fn(v);o.put(v)}}});
 const sha256=async buf=>{try{if(!crypto.subtle)return null;return[...new Uint8Array(await crypto.subtle.digest('SHA-256',buf))].map(x=>x.toString(16).padStart(2,'0')).join('')}catch{return null}};
+const progress=createProgress({tx,mut,put,uid});
 /* exclusão LÓGICA: marca deletedAt; o PDF em 'files' nunca é apagado nesta etapa */
 const delBook=id=>tx(['books','marks'],'readwrite',t=>{const n=Date.now(),b=t.objectStore('books');
   b.get(id).onsuccess=e=>{const v=e.target.result;if(v){v.deletedAt=n;v.updatedAt=n;v.syncPending=1;b.put(v)}};
   const m=t.objectStore('marks');m.index('bookId').openCursor(IDBKeyRange.only(id)).onsuccess=e=>{const c=e.target.result;if(c){const v=c.value;if(!v.deletedAt){v.deletedAt=n;v.updatedAt=n;v.syncPending=1;c.update(v)}c.continue()}}});
-async function backfill(){try{for(const b of await all('books')){if(b.sha256)continue;const f=await get('files',b.id);if(!f)continue;const h=await sha256(await f.blob.arrayBuffer());if(h)await mut('books',b.id,v=>{if(!v.sha256)v.sha256=h})}}catch(e){console.warn('hash',e)}}
+async function backfill(){try{for(const b of await all('books')){if(b.sha256||!isPdf(b))continue;const f=await get('files',b.id);if(!f)continue;const h=await sha256(await f.blob.arrayBuffer());if(h)await mut('books',b.id,v=>{if(!v.sha256)v.sha256=h})}}catch(e){console.warn('hash',e)}}
 const loadPdf=data=>{const t=pdfjs.getDocument({data});return t.promise.then(d=>(d._t=t,d))};
 const kill=d=>{try{d&&d._t&&d._t.destroy()}catch{}};
 /* ---------- Biblioteca ---------- */
@@ -42,11 +45,11 @@ async function render(){
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));$('#fab').hidden=tab!=='lib';
   const books=(await all('books')).filter(b=>!b.deletedAt),L=$('#list');
   const local=new Set(await tx('files','readonly',t=>t.objectStore('files').getAllKeys()));if(my!==rseq)return;
-  const nofile=b=>local.has(b.id)?'':'<small class="nofile">PDF não está neste aparelho</small>';
+  const note=b=>{const n=cardNote(b);return(n?`<small>${n}</small>`:'')+(local.has(b.id)?'':`<small class="nofile">${missingNote(b)}</small>`)};
   if(tab==='lib'){books.sort((a,b)=>(b.last||b.added)-(a.last||a.added));L.className='grid';
-    L.innerHTML=books.length?books.map(b=>`<article class="card" data-id="${esc(b.id)}"><img src="${cover(b)}" alt=""><div class="meta"><b>${esc(b.title)}</b><div class="bar"><i style="width:${num(b.pct)}%"></i></div><small>${num(b.pct)}% · pág. ${num(b.page)||1}/${num(b.pages)}</small>${nofile(b)}</div><button class="more" data-more="${esc(b.id)}" aria-label="Opções">⋯</button></article>`).join(''):empty('Nenhum livro ainda','Toque em ＋ para importar um PDF.')}
+    L.innerHTML=books.length?books.map(b=>`<article class="card" data-id="${esc(b.id)}"><img src="${cover(b)}" alt=""><div class="meta"><b>${esc(b.title)}</b><div class="bar"><i style="width:${num(b.pct)}%"></i></div><small>${num(b.pct)}% · pág. ${num(b.page)||1}/${num(b.pages)}</small>${note(b)}</div><button class="more" data-more="${esc(b.id)}" aria-label="Opções">⋯</button></article>`).join(''):empty('Nenhum livro ainda','Toque em ＋ para importar um PDF.')}
   else if(tab==='hist'){const h=books.filter(b=>b.last).sort((a,b)=>b.last-a.last);L.className='';
-    L.innerHTML=h.length?h.map(b=>`<div class="row" data-id="${esc(b.id)}"><img src="${cover(b)}" alt=""><div><b>${esc(b.title)}</b><small>Pág. ${num(b.page)||1} de ${num(b.pages)} · ${num(b.pct)}% · ${fmt(b.last)}</small>${nofile(b)}</div></div>`).join(''):empty('Sem histórico','Os livros que você abrir aparecem aqui.')}
+    L.innerHTML=h.length?h.map(b=>`<div class="row" data-id="${esc(b.id)}"><img src="${cover(b)}" alt=""><div><b>${esc(b.title)}</b><small>Pág. ${num(b.page)||1} de ${num(b.pages)} · ${num(b.pct)}% · ${fmt(b.last)}</small>${note(b)}</div></div>`).join(''):empty('Sem histórico','Os livros que você abrir aparecem aqui.')}
   else{const by0=new Set(books.map(b=>b.id)),ms=(await all('marks')).filter(m=>!m.deletedAt&&by0.has(m.bookId));if(my!==rseq)return;ms.sort((a,b)=>b.created-a.created);const by=Object.fromEntries(books.map(b=>[b.id,b]));L.className='';
     L.innerHTML=ms.length?ms.map(m=>by[m.bookId]?`<div class="row" data-id="${esc(m.bookId)}" data-page="${num(m.page)}"><div><b>★ ${esc(by[m.bookId].title)}</b><small>Página ${num(m.page)} · ${fmt(m.created)}</small></div><button class="x" data-delmark="${esc(m.id)}" aria-label="Remover">✕</button></div>`:'').join(''):empty('Sem marcadores','Toque na ☆ no leitor para marcar uma página.')}
 }
@@ -75,7 +78,7 @@ const attach=(id,f,d,cv)=>tx(['books','files'],'readwrite',t=>{const B=t.objectS
 $('#file').onchange=async e=>{const fs=[...e.target.files];e.target.value='';navigator.storage?.persist?.();let n=0,linked=0;
   for(const f of fs){try{
     toast('Importando '+f.name+'…');const ab=await f.arrayBuffer(),hash=await sha256(ab),have=await all('books');
-    const same=await samePdfs(have,f,hash);
+    const same=await samePdfs(have.filter(isPdf),f,hash);/* nunca casa um PDF com registro de outro formato */
     if(same.some(x=>x.stored&&!x.b.deletedAt)){toast(f.name+' já está na biblioteca');continue}
     const bare=same.filter(x=>!x.stored).map(x=>x.b).sort((a,b)=>!!a.deletedAt-!!b.deletedAt)[0];/* registro sem arquivo (só entra aqui com sha256 igual) */
     const old=same.find(x=>x.stored)?.b;
@@ -89,18 +92,19 @@ $('#file').onchange=async e=>{const fs=[...e.target.files];e.target.value='';nav
   }catch(err){toast(err&&err.name==='PasswordException'?f.name+': PDF protegido por senha não é suportado':'Não foi possível importar '+f.name+(err&&err.name==='QuotaExceededError'?' (sem espaço)':''))}}
   if(n)toast(n+' PDF(s) importado(s)'+(linked?` (${linked} anexado(s) a livro já registrado)`:''));tab='lib';render()};
 /* ---------- Leitor ---------- */
-let doc,book,page=1,zoom=1,task,seq=0,marks=[],st;
+let doc,book,page=1,zoom=1,task,seq=0,marks,st;
 const stage=$('#stage'),cv=$('#cv'),seek=$('#seek');
 async function openBook(id,p){
   const b=await get('books',id),f=await get('files',id);if(!b||b.deletedAt)return toast('Livro não encontrado');
+  const block=openBlock(b);if(block)return toast(block);/* só PDF chega ao PDF.js */
   if(!f)return toast(b.sha256?'O PDF não está neste aparelho. Toque em ＋ e importe o mesmo arquivo.':'O PDF não está neste aparelho. Restaure um backup completo para lê-lo.');
   try{doc=await loadPdf(new Uint8Array(await f.blob.arrayBuffer()))}catch{return toast('Não foi possível abrir este PDF')}
   book=b;page=p||b.page||1;zoom=1;$('#reader').hidden=false;$('#app').hidden=true;history.pushState({r:1},'');
-  $('#rTitle').textContent=b.title;seek.max=doc.numPages;marks=(await tx('marks','readonly',t=>t.objectStore('marks').index('bookId').getAll(id))).filter(m=>!m.deletedAt);
+  $('#rTitle').textContent=b.title;seek.max=doc.numPages;marks=await progress.openMarks(id);
   await show(page)}
 async function show(n){
   if(!doc)return;n=Math.max(1,Math.min(doc.numPages,n));page=n;const my=++seq;
-  seek.value=n;$('#info').textContent=`${n}/${doc.numPages} · ${Math.round(n/doc.numPages*100)}%`;$('#bm').textContent=marks.some(m=>m.page===n)?'★':'☆';
+  seek.value=n;$('#info').textContent=`${n}/${doc.numPages} · ${Math.round(n/doc.numPages*100)}%`;$('#bm').textContent=marks?.has(n)?'★':'☆';
   const p=await doc.getPage(n);if(my!==seq)return;
   const w=stage.clientWidth||innerWidth,v0=p.getViewport({scale:1});let css=w/v0.width*zoom,dpr=Math.min(devicePixelRatio||1,2);
   while(v0.width*v0.height*(css*dpr)**2>16e6&&dpr>.5)dpr-=.25;
@@ -109,21 +113,15 @@ async function show(n){
   try{await task.promise}catch{return}if(my!==seq)return;
   cv.width=off.width;cv.height=off.height;cv.style.width=off.width/dpr+'px';cv.style.height=off.height/dpr+'px';cv.getContext('2d').drawImage(off,0,0);stage.scrollTop=0;
   clearTimeout(st);st=setTimeout(flush,300)}
-async function flush(){clearTimeout(st);if(!book||!doc)return;const n=Date.now(),pg=page,pct=Math.round(pg/doc.numPages*100);
-  /* 'last' (último acesso local) sempre; progressAt/updatedAt/syncPending só se a página mudou de verdade */
-  await mut('books',book.id,b=>{b.last=n;if(b.page!==pg){b.page=pg;b.pct=pct;b.progressAt=n;b.updatedAt=n;b.syncPending=1}});book.page=pg;book.pct=pct}
-async function closeReader(){await flush();seq++;kill(doc);doc=book=null;$('#reader').hidden=true;$('#app').hidden=false;render()}
+async function flush(){clearTimeout(st);if(!book||!doc)return;const b=book,r=await progress.save(b.id,page,doc.numPages);b.page=r.page;b.pct=r.pct}
+async function closeReader(){await flush();seq++;kill(doc);doc=book=marks=null;$('#reader').hidden=true;$('#app').hidden=false;render()}
 $('#back').onclick=()=>history.back();
 addEventListener('popstate',()=>{if(!$('#reader').hidden)closeReader()});
 addEventListener('pagehide',flush);document.addEventListener('visibilitychange',()=>document.hidden&&flush());
 $('#prev').onclick=()=>show(page-1);$('#next').onclick=()=>show(page+1);seek.oninput=()=>show(+seek.value);
 $('#zi').onclick=()=>{zoom=Math.min(3,zoom+.25);show(page)};$('#zo').onclick=()=>{zoom=Math.max(1,zoom-.25);show(page)};
 $('#info').onclick=()=>{const n=parseInt(prompt('Ir para a página (1–'+doc.numPages+'):',page));if(n)show(n)};
-$('#bm').onclick=async()=>{const m=marks.find(m=>m.page===page),n=Date.now();
-  if(m){marks=marks.filter(x=>x!==m);await mut('marks',m.id,v=>{v.deletedAt=n;v.updatedAt=n;v.syncPending=1})}
-  else{const old=(await tx('marks','readonly',t=>t.objectStore('marks').index('bookId').getAll(book.id))).find(v=>v.page===page);let x;
-    if(old)await mut('marks',old.id,v=>{v.deletedAt=null;v.updatedAt=n;v.syncPending=1;x=v});else{x={id:uid(),bookId:book.id,page,created:n,updatedAt:n,deletedAt:null,syncPending:1};await put('marks',x)}
-    marks.push(x)}$('#bm').textContent=marks.some(m=>m.page===page)?'★':'☆'};
+$('#bm').onclick=async()=>{if(!marks)return;await marks.toggle(page);$('#bm').textContent=marks.has(page)?'★':'☆'};
 document.addEventListener('keydown',e=>{if(!doc)return;if(e.key==='ArrowRight')show(page+1);if(e.key==='ArrowLeft')show(page-1)});
 let sx,sy;stage.addEventListener('touchstart',e=>{sx=e.touches[0].clientX;sy=e.touches[0].clientY},{passive:true});
 stage.addEventListener('touchend',e=>{if(zoom>1)return;const t=e.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy;if(Math.abs(dx)>60&&Math.abs(dy)<50)show(page+(dx<0?1:-1))});
@@ -133,15 +131,17 @@ const b64=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f
 $('#menuBtn').onclick=async()=>{const e=await navigator.storage?.estimate?.();$('#usage').textContent=e?`Armazenamento usado: ${(e.usage/1048576).toFixed(1)} MB`:'';$('#menu').showModal()};
 $('#close').onclick=()=>$('#menu').close();$('#menu').onclick=e=>{if(e.target.id==='menu')e.target.close()};
 $('#exp').onclick=async()=>{$('#menu').close();try{
-  const full=confirm('Incluir os PDFs no backup?\n\nOK = completo (arquivo maior)\nCancelar = só progresso, capas e marcadores'),books=(await all('books')).filter(b=>!b.deletedAt),parts=['{"v":2,"books":['];let missing=0;toast('Gerando backup…');
-  for(let i=0;i<books.length;i++){const b=books[i],f=full&&await get('files',b.id);if(full&&!f)missing++;const {remote:_r,syncHold:_h,cloudFile:_c,upErr:_u,...bb}=b;/* estado de sincronização é local do aparelho: não vai para o backup */parts.push((i?',':'')+JSON.stringify({...bb,cover:b.cover?await b64(b.cover):null,file:f?await b64(f.blob):null}))}
+  const full=confirm('Incluir os PDFs no backup?\n\nOK = completo (arquivo maior)\nCancelar = só progresso, capas e marcadores'),live0=(await all('books')).filter(b=>!b.deletedAt),books=live0.filter(isSupported),skipped=live0.length-books.length;
+  /* v3 só quando há HQ: com apenas PDFs o arquivo continua v2, restaurável por versões anteriores */
+  const parts=[`{"v":${books.every(isPdf)?2:3},"books":[`];let missing=0,comics=0;toast('Gerando backup…');
+  for(let i=0;i<books.length;i++){const b=books[i],pdf=isPdf(b),f=full&&pdf&&await get('files',b.id);/* arquivo de HQ NUNCA entra no JSON */if(!pdf)comics++;else if(full&&!f)missing++;const {remote:_r,syncHold:_h,cloudFile:_c,upErr:_u,format:_f,pageOrder:_p,...bb}=b;/* estado de sincronização é local do aparelho: não vai para o backup */parts.push((i?',':'')+JSON.stringify({...bb,...(pdf?{}:{format:formatOf(b),pageOrder:b.pageOrder??PAGE_ORDER}),cover:b.cover?await b64(b.cover):null,file:f?await b64(f.blob):null}))}
   const live=new Set(books.map(b=>b.id));parts.push('],"marks":'+JSON.stringify((await all('marks')).filter(m=>!m.deletedAt&&live.has(m.bookId)).map(({remote:_r,syncHold:_h,...m})=>m))+'}');
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts,{type:'application/json'}));a.download=`leitor-pdf-backup-${new Date().toISOString().slice(0,10)}.json`;document.body.append(a);a.click();a.remove();toast('Backup gerado'+(missing?`. Atenção: ${missing} livro(s) sem PDF neste aparelho entraram só com os dados`:''))
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts,{type:'application/json'}));a.download=`leitor-pdf-backup-${new Date().toISOString().slice(0,10)}.json`;document.body.append(a);a.click();a.remove();toast('Backup gerado'+(missing?`. Atenção: ${missing} livro(s) sem PDF neste aparelho entraram só com os dados`:'')+(comics?`. ${comics} HQ(s) sem o arquivo: guarde os CBZs originais`:'')+(skipped?`. ${skipped} livro(s) de formato não suportado ficaram de fora`:''))
 }catch(err){toast('Falha ao gerar backup: '+(err.message||err))}};
 $('#res').onclick=()=>{$('#menu').close();$('#restore').click()};
 $('#restore').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{/* validação e gravação atômica em backup.js */
-  const {n,u,m}=await restoreBackup(db,await f.text(),sha256);document.dispatchEvent(new Event('leitor:changed'));
-  toast(`Restaurado: ${n} livro(s), ${u} progresso(s) atualizado(s)`+(m?`, ${m} sem PDF neste aparelho`:''));render();backfill()
+  const {n,u,m,h}=await restoreBackup(db,await f.text(),sha256);document.dispatchEvent(new Event('leitor:changed'));
+  toast(`Restaurado: ${n} livro(s), ${u} progresso(s) atualizado(s)`+(m?`, ${m} sem PDF neste aparelho`:'')+(h?`, ${h} HQ(s) sem o arquivo`:''));render();backfill()
 }catch(err){toast('Falha ao restaurar: '+(err.message||err)+'. Nada foi alterado.')}};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 render();backfill();
